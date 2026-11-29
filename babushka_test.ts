@@ -39,7 +39,7 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
   return Response.json({ data: [] });
 }) as typeof fetch;
 
-const { babushkaStats, buildMessages, isRepeatReply, maybeReplyToMention, openerOf, resetBabushka } = await import("./babushka.ts");
+const { babushkaStats, buildMessages, deNyet, fallbackLines, isRepeatReply, maybeReplyToMention, openerOf, resetBabushka } = await import("./babushka.ts");
 const { clearChatLines, noteChatLine, recentChatLines } = await import("./chat_context.ts");
 const { setAiEnabled, setAiOverride } = await import("./openai.ts");
 const { ensureTables } = await import("./db_schema.ts");
@@ -101,7 +101,7 @@ Deno.test("the prompt: one system message, the stream, recent chat, her openers 
 Deno.test("a repeat of an earlier reply or a canned line counts as a parrot", () => {
   const earlier = ["Da, dragon is just big lizard with attitude. Like my cousin Olga."];
   assert(isRepeatReply("Da, dragon is just big lizard with attitude. Like my cousin Olga!", earlier));
-  assert(isRepeatReply("Nyet. Ask me later. Or never. Never is also good time.", []));
+  assert(isRepeatReply("Is good you talk to babushka. Nobody else calls anymore.", []));
   assert(!isRepeatReply("Karlach? Da, strong girl, hot temper. Good pick, unlike your haircut.", earlier));
 });
 
@@ -191,4 +191,25 @@ Deno.test("commands and messages that don't tag her are left alone", async () =>
   assertEquals(await maybeReplyToMention("!roll @GuildScribeBot", "bob", "Bob", CH, false), false);
   assertEquals(await maybeReplyToMention("hello chat", "bob", "Bob", CH, false), false);
   assertEquals(aiAsked.length, 0);
+});
+
+Deno.test("she says no, never nyet, and her canned lines never brush anyone off", () => {
+  assertEquals(deNyet("Nyet, malchik. nyet! NYET. Nyetwork stays."), "No, malchik. no! NO. Nyetwork stays.");
+  for (const line of fallbackLines()) {
+    assert(!/nyet/i.test(line), line);
+    assert(!/ask (me )?(again )?later|i am busy|go away|ignore|never is also good|whatever it is/i.test(line), line);
+  }
+});
+
+Deno.test({
+  name: "an AI reply that says nyet goes out with no",
+  ...opts,
+  fn: async () => {
+    resetBabushka();
+    clearChatLines();
+    reset("Nyet, malchik, goblins are not friends. Nyet!");
+    await maybeReplyToMention("@GuildScribeBot are goblins friends?", "bob", "Bob", CH, false);
+    assertEquals(sent, ["@Bob No, malchik, goblins are not friends. No!"]);
+    assert(!JSON.stringify(aiAsked[0].messages[0]).includes("(da, nyet"));
+  },
 });
