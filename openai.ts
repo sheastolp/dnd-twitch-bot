@@ -30,7 +30,9 @@
 // The AI Pool answers one request at a time, so GuildScribe sends it one at a
 // time too (AI_MAX_CONCURRENT, default 1 for any server but OpenAI): the rest
 // wait their turn inside their own time limit. A caller that would rather
-// skip than wait (an NPC chiming in unprompted) passes `ifIdle: true`. A busy
+// skip than wait (an NPC chiming in unprompted) passes `ifIdle: true`; one
+// a viewer is waiting on (the @-mention babushka) passes `priority: true` and
+// goes ahead of the ordinary ones in the queue. A busy
 // or failed request is not tried again against the pool (it shouldn't be
 // taxed by bots): each feature answers its own fallback way instead.
 //
@@ -188,7 +190,10 @@ export function isAiBusy(e: unknown): boolean {
 let active = 0;
 const queue: (() => void)[] = [];
 
-function takeSlot(deadline: number, ifIdle: boolean): Promise<() => void> {
+/** Waiting requests that asked for priority. */
+const priorityGo = new WeakSet<() => void>();
+
+function takeSlot(deadline: number, ifIdle: boolean, priority = false): Promise<() => void> {
   let released = false;
   const release = () => {
     if (released) return;
@@ -213,7 +218,15 @@ function takeSlot(deadline: number, ifIdle: boolean): Promise<() => void> {
       if (at >= 0) queue.splice(at, 1);
       reject(new AiBusyError("the AI was busy with other replies the whole time"));
     }, Math.max(0, deadline - Date.now()));
-    queue.push(go);
+    // A priority request (a viewer waiting on a direct answer, like the
+    // @-mention babushka) goes ahead of the ordinary ones already waiting,
+    // behind any other priority ones.
+    if (priority) {
+      const at = queue.findIndex((q) => !priorityGo.has(q));
+      priorityGo.add(go);
+      if (at < 0) queue.push(go);
+      else queue.splice(at, 0, go);
+    } else queue.push(go);
   });
 }
 
@@ -229,7 +242,7 @@ export class OpenAI {
     completions: {
       // ignoreSwitch: only the operator's "Test" button on /admin/ai, which
       // checks the AI answers before it's switched back on.
-      create: async (body: Record<string, any>, opts: { timeoutMs?: number; ifIdle?: boolean; ignoreSwitch?: boolean } = {}): Promise<any> => {
+      create: async (body: Record<string, any>, opts: { timeoutMs?: number; ifIdle?: boolean; ignoreSwitch?: boolean; priority?: boolean } = {}): Promise<any> => {
         await overrideReady;
         if (!aiEnabled && !opts.ignoreSwitch) throw new AiOffError();
         const cfg = currentAiConfig();
@@ -254,7 +267,7 @@ export class OpenAI {
         }
         const timeoutMs = opts.timeoutMs ?? TIMEOUT_MS;
         const deadline = Date.now() + timeoutMs;
-        const release = cfg.isOpenAI ? () => {} : await takeSlot(deadline, !!opts.ifIdle);
+        const release = cfg.isOpenAI ? () => {} : await takeSlot(deadline, !!opts.ifIdle, !!opts.priority);
         try {
           const signal = AbortSignal.timeout(Math.max(1, deadline - Date.now()));
           const post = () =>

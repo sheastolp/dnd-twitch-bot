@@ -28,6 +28,7 @@ import { ensureWhisperInboxSubscription, ensureWhisperInboxTables, forgetWhisper
 import { ensureReplyPageTables, purgeReplyPages } from "./replypages.ts";
 import { handleWhisperTestCommand } from "./whispertest.ts";
 import { noteChatMessage } from "./chat_pace.ts";
+import { noteChatLine } from "./chat_context.ts";
 import { ensureBattleLogTables } from "./battle_log.ts";
 import { ensureSavingThrowTables, purgeSavingThrowData } from "./savingthrows.ts";
 import { ensureSwearJarTables, handleJarCommand, maybeChargeSwearJar, purgeSwearJarData } from "./swearjar.ts";
@@ -569,6 +570,10 @@ async function handleNotification(body: any): Promise<Response | void> {
   // replies to mentions, triggers, swear jar, chat gold or watch time.
   // Mods and the broadcaster are never ignored.
   if (!isModerator && await isIgnoredViewer(broadcasterId, chatter)) return new Response("OK");
+
+  // What chat is talking about, for the @-mention babushka (chat_context.ts).
+  // After moderation, so spam and ignored viewers never become her context.
+  if (!viaWhisper) noteChatLine(broadcasterId, chatter, display, chatMessage);
 
   // Stay quiet in chat while the channel is offline — but let mod+ (the
   // broadcaster, lead moderators and moderators; see hasModeratorBadge in

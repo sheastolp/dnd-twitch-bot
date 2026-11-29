@@ -47,6 +47,7 @@ import {
 import { sendChatMessage } from "./twitch.ts";
 import { isBotAdminLogin } from "./bot_admins.ts";
 import { rewordStats } from "./ai_voice.ts";
+import { babushkaStats } from "./babushka.ts";
 
 const MAX_MODEL_LEN = 200;
 const MAX_URL_LEN = 500;
@@ -253,7 +254,8 @@ function page(s: PageState): Response {
     ? "The AI words every GuildScribe reply in chat (the bot still works out the dice, coins and names itself), and runs !haggle, NPCs, !askme and the @-mention babushka. If it's slow, busy or garbled, the canned line goes out instead."
     : "Nothing is sent to the AI. Every reply uses GuildScribe's canned lines, and !haggle, NPCs, !askme and the babushka answer with their built-in ones."}</p>
 <button type="submit" name="intent" value="${on ? "power_off" : "power_on"}" class="${on ? "ghost" : "ember"}" role="switch" aria-checked="${on}">${on ? "Turn AI off" : "Turn AI on"}</button>
-${on ? `<p class="small">Since GuildScribe started: <strong>${rewordStats.reworded}</strong> replies worded by the AI, <strong>${rewordStats.canned}</strong> sent canned instead (${rewordStats.busy} AI busy or slow, ${rewordStats.blocked} blocked for dropping a fact or coming out garbled, ${rewordStats.failed} errors). Blocked ones are on the operator logs as ai_reword_blocked.</p>` : ""}
+${on ? `<p class="small">Since GuildScribe started: <strong>${rewordStats.reworded}</strong> replies worded by the AI, <strong>${rewordStats.canned}</strong> sent canned instead (${rewordStats.busy} AI busy or slow, ${rewordStats.blocked} blocked for dropping a fact or coming out garbled, ${rewordStats.failed} errors). Blocked ones are on the operator logs as ai_reword_blocked.</p>
+<p class="small">@-mention babushka: <strong>${babushkaStats.ai}</strong> replies written by the AI, <strong>${babushkaStats.canned}</strong> canned grumbles instead (${babushkaStats.busy} AI busy or slow, ${babushkaStats.unusable} garbled or repeated tries, ${babushkaStats.failed} errors; ${babushkaStats.retried} second tries). Details are on the operator logs as mention_reply_error.</p>` : ""}
 <p class="muted small">One switch for every channel. Bot admins can also type <code>!ai on</code> or <code>!ai off</code> in chat.${powerChangedAt ? ` Last switched ${new Date(powerChangedAt).toISOString().replace("T", " ").slice(0, 16)} UTC.` : ""}</p>
 </form>`;
   const body = `<h1>AI model</h1>

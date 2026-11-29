@@ -36,7 +36,7 @@ function reset() {
   maxInFlight = 0;
 }
 
-const ask = (opts: { timeoutMs?: number; ifIdle?: boolean } = {}, extra: Record<string, unknown> = {}) =>
+const ask = (opts: { timeoutMs?: number; ifIdle?: boolean; priority?: boolean } = {}, extra: Record<string, unknown> = {}) =>
   ai.chat.completions.create({ model: "gpt-4o-mini", max_completion_tokens: 50, temperature: 0.8, messages: [{ role: "user", content: "hi" }], ...extra }, opts);
 
 Deno.test({
@@ -141,3 +141,23 @@ Deno.test({ name: "haggle prompt names the ware's bonus and the last attempt", s
   const plain = buildSystemPrompt("Pip", "a lucky rabbit's foot", "1 silver", 10);
   assert(!plain.includes("character sheet") && !plain.includes("haggle 1 of"));
 } });
+
+Deno.test({
+  name: "pool requests: a priority request goes ahead of ordinary ones waiting",
+  sanitizeResources: false,
+  sanitizeOps: false,
+  fn: async () => {
+    reset();
+    delay = 150;
+    const order: string[] = [];
+    const tag = (name: string, p: Promise<unknown>) => p.then(() => order.push(name));
+    const running = tag("running", ask());
+    const a = tag("ordinary A", ask());
+    const b = tag("ordinary B", ask());
+    const p1 = tag("priority 1", ask({ priority: true }));
+    const p2 = tag("priority 2", ask({ priority: true }));
+    await Promise.all([running, a, b, p1, p2]);
+    assertEquals(order, ["running", "priority 1", "priority 2", "ordinary A", "ordinary B"]);
+    assertEquals(aiQueueState(), { active: 0, waiting: 0 });
+  },
+});
