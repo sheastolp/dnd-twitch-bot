@@ -34,7 +34,7 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
 }) as typeof fetch;
 
 const { choiceOptions, pickChoice } = await import("./oracle_choices.ts");
-const { checkGuard } = await import("./ai_voice.ts");
+const { checkGuard, setRewordEnabled } = await import("./ai_voice.ts");
 const { handleOracleCommand } = await import("./oracle.ts");
 const { setAiEnabled, setAiOverride } = await import("./openai.ts");
 const { ensureTables } = await import("./db_schema.ts");
@@ -119,8 +119,9 @@ Deno.test({
     }
     assert(counts.pizza > 0 && counts.tacos > 0, JSON.stringify(counts));
 
-    // AI on and well behaved: its wording goes out, with the pick in it.
+    // AI on (rewording switched on) and well behaved: its wording goes out, with the pick in it.
     setAiEnabled(true);
+    setRewordEnabled(true);
     aiCalls = 0;
     aiAnswer = (line) => `The mists part and the answer is plain: "${line.match(/"([^"]+)"/)![1]}"!`;
     sent.length = 0;
@@ -137,6 +138,7 @@ Deno.test({
       assert(/"(Elden Ring|Hades)"/.test(sent[0]), sent[0]);
     }
     setAiEnabled(false);
+    setRewordEnabled(false);
   },
 });
 

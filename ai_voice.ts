@@ -1,18 +1,25 @@
-// GuildScribe's replies, worded by the AI.
+// GuildScribe's replies, optionally worded by the AI.
 //
 // Every reply the bot posts in chat (dice, characters, HP, the swear jar,
-// gold, errors, help, toggles…) is built by the code as before: the code
-// still works out every fact. Just before it goes out, twitch.ts hands the
-// finished line here and the AI rewords it in GuildScribe's voice. The
-// canned line is always the fallback, and it goes out unchanged when:
-//   - the AI switch is off (/admin/ai or !ai off), or no AI is set up;
+// gold, errors, help, toggles…) is built by the code: the code works out
+// every fact. By default that line goes out straight away, as written,
+// because waiting for the AI to reword it made every plain command take as
+// long as an AI reply (about 5 s on the AI Pool, Nov 29).
+//
+// The reword switch (/admin/ai, or !ai reword on|off; table bot_ai_reword,
+// off by default) turns the rewording back on: just before a line goes out,
+// twitch.ts hands it here and the AI rewords it in GuildScribe's voice, but
+// only if that's quick. The canned line goes out unchanged when:
+//   - the reword switch or the AI switch is off, or no AI is set up;
 //   - the line isn't prose: over REWORD_MAX_LEN characters (rules, spells,
 //     battle logs, lists), a usage line, a table of many numbers or a
 //     "|"-separated list;
-//   - AI_REWORD_MAX_WAITING (2) more lines are already waiting for the AI (a busy chat
-//     doesn't pile up behind the AI Pool, which answers one at a time);
-//   - the AI doesn't answer within AI_REWORD_TIMEOUT_MS (8 s), errors, or
-//     sends something garbled (ai_reply.ts junkReason);
+//   - GuildScribe already has an AI request in flight (an NPC, !haggle, the
+//     babushka, another rewording): a plain reply never queues for the AI;
+//   - the AI doesn't answer within AI_REWORD_TIMEOUT_MS (2.5 s), errors, or
+//     sends something garbled (ai_reply.ts junkReason). After a time-out,
+//     rewording rests for AI_REWORD_COOLOFF_MS (1 minute), so a busy AI Pool
+//     doesn't cost every reply the full wait;
 //   - the AI's line drops or changes a fact (checkFacts): every number and
 //     dice roll in the same order, every @-tag, !command, link, "quoted"
 //     text, <placeholder> and capitalised name mid-sentence (item, monster,
@@ -31,6 +38,7 @@
 import { currentAiConfig, isAiBusy, isAiEnabled, isAiOff, OpenAI } from "./openai.ts";
 import { cleanChatReply, junkReason, junkSample } from "./ai_reply.ts";
 import { recordMonitorEvent } from "./db.ts";
+import { addReplyTime } from "./reply_timing.ts";
 
 const openai = new OpenAI();
 
@@ -39,9 +47,10 @@ const MODEL = Deno.env.get("AI_REWORD_MODEL") ?? "gpt-4o-mini";
 export const REWORD_MAX_LEN = Math.max(40, Number(Deno.env.get("AI_REWORD_MAX_LEN") ?? "300"));
 /** The longest reworded line (one Twitch chat message part in twitch.ts). */
 const REPLY_CAP = 300;
-const TIMEOUT_MS = Math.max(1000, Number(Deno.env.get("AI_REWORD_TIMEOUT_MS") ?? "8000"));
-/** Lines allowed to wait for the AI at once (beyond the one being worded). */
-const MAX_WAITING = Math.max(0, Math.floor(Number(Deno.env.get("AI_REWORD_MAX_WAITING") ?? "2")));
+/** The longest a reply waits for its rewording before the canned line goes out. */
+const TIMEOUT_MS = Math.max(500, Number(Deno.env.get("AI_REWORD_TIMEOUT_MS") ?? "2500"));
+/** How long rewording rests after the AI was too slow once. */
+const COOLOFF_MS = Math.max(0, Number(Deno.env.get("AI_REWORD_COOLOFF_MS") ?? "60000"));
 const MAX_TOKENS = 160;
 
 const SYSTEM_PROMPT = [
@@ -190,11 +199,33 @@ function splitLead(text: string): { lead: string; body: string } {
   return m ? { lead: m[1], body: text.slice(m[1].length) } : { lead: "", body: text };
 }
 
+// ── The reword switch ──
+
+let rewordOn = false;
+
+/** ai_model.ts: the reword switch (saved on /admin/ai or by !ai reword on|off). Off by default. */
+export function setRewordEnabled(on: boolean) {
+  rewordOn = on;
+}
+
+/** True while plain replies are offered to the AI for rewording. */
+export function isRewordEnabled(): boolean {
+  return rewordOn;
+}
+
+/** Rewording rests until then (the AI was too slow). */
+let restUntil = 0;
+
+/** Test hook: end the rest after a time-out. */
+export function resetRewordRest() {
+  restUntil = 0;
+}
+
 // ── Counts for /admin/ai ──
 
-export const rewordStats = { reworded: 0, canned: 0, blocked: 0, busy: 0, failed: 0 };
+export const rewordStats = { reworded: 0, canned: 0, blocked: 0, busy: 0, failed: 0, rested: 0, totalMs: 0 };
 
-/** Lines being worded or waiting for the AI right now. */
+/** Lines being worded right now. */
 let pending = 0;
 
 /** Test hook. */
@@ -205,18 +236,19 @@ export function rewordPending(): number {
 /** `text` worded by the AI, or `text` itself (see the top of this file).
  * Never throws. */
 export async function aiWordReply(text: string, broadcasterId = "", guard?: RewordGuard): Promise<string> {
-  if (!isAiEnabled()) return text;
+  if (!rewordOn || !isAiEnabled()) return text;
   if (notRewordable(text)) return text;
   const cfg = currentAiConfig();
   if (cfg.isOpenAI && !cfg.apiKey) return text; // no AI set up
   const { lead, body } = splitLead(text);
   if (body.trim().length < 4 || !/\p{L}{2}/u.test(plain(body))) return text;
-  if (pending > MAX_WAITING) {
-    rewordStats.busy++;
-    rewordStats.canned = rewordStats.blocked + rewordStats.busy + rewordStats.failed;
+  if (Date.now() < restUntil) {
+    rewordStats.rested++;
+    rewordStats.canned = rewordStats.blocked + rewordStats.busy + rewordStats.failed + rewordStats.rested;
     return text;
   }
   pending++;
+  const started = Date.now();
   let raw = "";
   try {
     const max = Math.min(REPLY_CAP - lead.length, Math.max(140, Math.round(body.length * 1.6)));
@@ -230,7 +262,7 @@ export async function aiWordReply(text: string, broadcasterId = "", guard?: Rewo
         { role: "system", content: SYSTEM_PROMPT },
         { role: "user", content: `${lead ? `Reply to ${lead.replace(/[^\w@]/g, "").trim()}` : "Reply"} (under ${max} characters): ${body.trim()}` },
       ],
-    }, { timeoutMs: TIMEOUT_MS });
+    }, { timeoutMs: TIMEOUT_MS, ifIdle: true }); // never queue a plain reply behind other AI work
     raw = String(completion?.choices?.[0]?.message?.content ?? "");
     let reply = cleanChatReply(raw, ["GuildScribe", "Scribe", "the scribe"], max);
     // The AI repeating the lead tag: it goes back in front once.
@@ -254,6 +286,8 @@ export async function aiWordReply(text: string, broadcasterId = "", guard?: Rewo
     if (isAiOff(e)) return text;
     if (isAiBusy(e)) {
       rewordStats.busy++;
+      // Too slow (not just GuildScribe's own AI being in use): rest a while.
+      if ((e as any)?.name !== "AiBusyError") restUntil = Date.now() + COOLOFF_MS;
       return text;
     }
     rewordStats.failed++;
@@ -262,6 +296,9 @@ export async function aiWordReply(text: string, broadcasterId = "", guard?: Rewo
     return text;
   } finally {
     pending--;
-    rewordStats.canned = rewordStats.blocked + rewordStats.busy + rewordStats.failed;
+    const took = Date.now() - started;
+    rewordStats.totalMs += took;
+    addReplyTime("ai", took);
+    rewordStats.canned = rewordStats.blocked + rewordStats.busy + rewordStats.failed + rewordStats.rested;
   }
 }

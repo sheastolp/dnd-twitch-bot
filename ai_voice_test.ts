@@ -9,7 +9,7 @@ Deno.env.set("DB_PATH", `${dir.replaceAll("\\", "/")}/test.sqlite`);
 Deno.env.set("ORRERY", "off");
 Deno.env.set("ORRERY_NO_TIMER", "1");
 Deno.env.set("AI_REWORD_TIMEOUT_MS", "1500");
-Deno.env.set("AI_REWORD_MAX_WAITING", "1");
+Deno.env.set("SLOW_REPLY_MS", "1000");
 const SECRET = "test-secret-0123456789-abcdefghijklmnop";
 Deno.env.set("ADMIN_API_SECRET", SECRET);
 for (const k of ["TWITCH_CLIENT_ID", "TWITCH_CLIENT_SECRET", "TWITCH_BOT_ID"]) Deno.env.set(k, "test");
@@ -43,13 +43,18 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
   return Response.json({ data: [] });
 }) as typeof fetch;
 
-const { aiWordReply, checkFacts, namesIn, notRewordable, numbersIn, rewordPending, rewordStats } = await import("./ai_voice.ts");
+const { aiWordReply, checkFacts, isRewordEnabled, namesIn, notRewordable, numbersIn, resetRewordRest, rewordPending, rewordStats, setRewordEnabled } = await import("./ai_voice.ts");
 const { AiOffError, isAiEnabled, OpenAI, setAiEnabled, setAiOverride } = await import("./openai.ts");
-const { handleAiAdminRoute, loadAiSettings, setAiSwitch } = await import("./ai_model.ts");
+const { handleAiAdminRoute, handleAiSwitchCommand, loadAiSettings, setAiSwitch, setRewordSwitch } = await import("./ai_model.ts");
+const { replyTimingStats } = await import("./reply_timing.ts");
+const { runRequestScope, setReplyInitiator } = await import("./whisper.ts");
+const { sqlite } = await import("./sqlite.ts");
 const { sendChatMessage, sendChatMessages } = await import("./twitch.ts");
 const { ensureTables } = await import("./db_schema.ts");
 await ensureTables();
 await loadAiSettings();
+// Fresh install: plain replies aren't reworded (they'd wait for the AI).
+const rewordOnAtStart = isRewordEnabled();
 setAiOverride({ baseUrl: "http://ai.test/v1", model: "qwen3.5-35b-a3b", apiKey: "" });
 
 const CH = "2002";
@@ -59,6 +64,9 @@ function reset(answer = "") {
   aiAnswer = answer;
   aiDelay = 0;
   setAiEnabled(true);
+  setRewordEnabled(true);
+  resetRewordRest();
+  setAiOverride({ baseUrl: "http://ai.test/v1", model: "qwen3.5-35b-a3b", apiKey: "" }); // loadAiSettings() clears it
 }
 
 const opts = { sanitizeResources: false, sanitizeOps: false };
@@ -146,8 +154,8 @@ Deno.test({
     const lines = await Promise.all([aiWordReply(canned, CH), aiWordReply(canned, CH), aiWordReply(canned, CH), aiWordReply(canned, CH)]);
     assertEquals(lines, [canned, canned, canned, canned]);
     assert(Date.now() - started < 2900, "nobody waited past the time limit");
-    // One worded at a time plus AI_REWORD_MAX_WAITING (1) waiting: the other two never asked.
-    assert(aiAsked.length <= 2, `asked ${aiAsked.length}`);
+    // One worded at a time and nobody queues: the other three never asked.
+    assertEquals(aiAsked.length, 1);
     assertEquals(rewordPending(), 0);
   },
 });
@@ -182,5 +190,108 @@ Deno.test({
     assertEquals(isAiEnabled(), true);
     await loadAiSettings();
     assertEquals(isAiEnabled(), true);
+  },
+});
+
+Deno.test({
+  name: "rewording is off by default: plain replies go out straight away with no AI call, and the switch is saved",
+  ...opts,
+  fn: async () => {
+    assertEquals(rewordOnAtStart, false);
+    reset("The bones clatter: 1d20 shows 14!");
+    aiDelay = 5000; // an AI Pool reply
+    await setRewordSwitch(false, "test");
+    const started = Date.now();
+    await sendChatMessage("@Bob 🎲 you rolled 1d20 and got 14.", CH);
+    assert(Date.now() - started < 500, `took ${Date.now() - started} ms`);
+    assertEquals(sent, ["@Bob 🎲 you rolled 1d20 and got 14."]);
+    assertEquals(aiAsked.length, 0);
+    setRewordEnabled(true);
+    await loadAiSettings();
+    assertEquals(isRewordEnabled(), false);
+
+    // Only the operator flips it from chat; anyone can ask.
+    reset();
+    assert(await handleAiSwitchCommand("!ai reword on", "someviewer", "Someviewer", CH));
+    assertEquals(isRewordEnabled(), true); // reset() set it; the viewer's ask changed nothing saved
+    await loadAiSettings();
+    assertEquals(isRewordEnabled(), false);
+    assert(sent[0].includes("only the bot's operator"));
+    assert(await handleAiSwitchCommand("!ai reword on", "stonedsheamus", "StonedSheamus", CH));
+    await loadAiSettings();
+    assertEquals(isRewordEnabled(), true);
+    assert(await handleAiSwitchCommand("!ai reword", "someviewer", "Someviewer", CH));
+    assert(sent.at(-1)!.includes("rewording of plain replies is on"));
+
+    // /admin/ai shows it and turns it off.
+    const form = new FormData();
+    form.set("key", SECRET);
+    form.set("intent", "reword_off");
+    const post = new Request("https://gs.test/admin/ai", { method: "POST", body: form });
+    const html = await (await handleAiAdminRoute(post, new URL(post.url), "/admin/ai"))!.text();
+    assert(html.includes("AI rewording of plain replies: OFF"));
+    await loadAiSettings();
+    assertEquals(isRewordEnabled(), false);
+  },
+});
+
+Deno.test({
+  name: "rewording on: a reply never waits behind other AI work, and rests after a slow answer",
+  ...opts,
+  fn: async () => {
+    reset("Your purse holds 12 gold, friend.");
+    aiDelay = 1200;
+    // An NPC or the babushka is using GuildScribe's one AI slot.
+    const other = new OpenAI().chat.completions.create({ model: "m", messages: [{ role: "user", content: "hi" }] }, { timeoutMs: 5000 });
+    await new Promise((r) => setTimeout(r, 20));
+    let started = Date.now();
+    assertEquals(await aiWordReply("@Ann you have 12 gold.", CH), "@Ann you have 12 gold.");
+    assert(Date.now() - started < 200, `waited ${Date.now() - started} ms behind other AI work`);
+    await other;
+
+    // Too slow once (1.5 s limit in this test): the next lines don't ask at all for a while.
+    aiDelay = 3000;
+    aiAsked.length = 0;
+    assertEquals(await aiWordReply("@Ann you have 12 gold.", CH), "@Ann you have 12 gold.");
+    assertEquals(aiAsked.length, 1);
+    const rested = rewordStats.rested;
+    started = Date.now();
+    aiDelay = 0;
+    assertEquals(await aiWordReply("@Ann you have 12 gold.", CH), "@Ann you have 12 gold.");
+    assert(Date.now() - started < 100);
+    assertEquals(aiAsked.length, 1);
+    assertEquals(rewordStats.rested, rested + 1);
+
+    // Rest over: worded again.
+    resetRewordRest();
+    assertEquals(await aiWordReply("@Ann you have 12 gold.", CH), "@Ann Your purse holds 12 gold, friend.");
+  },
+});
+
+Deno.test({
+  name: "slow command replies are timed and logged with where the time went",
+  ...opts,
+  fn: async () => {
+    reset("The bones clatter: your 1d20 lands on 14!");
+    aiDelay = 1300; // over SLOW_REPLY_MS (1 s in this test), under the 1.5 s reword limit
+    const before = { ...replyTimingStats };
+    const command = () =>
+      runRequestScope(async () => {
+        setReplyInitiator({ userId: "u1", login: "bob", display: "Bob", broadcasterId: CH, command: "!roll" });
+        await sendChatMessage("@Bob 🎲 you rolled 1d20 and got 14.", CH);
+        await sendChatMessage("@Bob a second line isn't timed.", CH, [], { ai: false });
+      });
+    await command();
+    assertEquals(replyTimingStats.replies, before.replies + 1);
+    assertEquals(replyTimingStats.slow, before.slow + 1);
+    const row = (await sqlite.execute("SELECT detail FROM monitor_events WHERE kind = 'slow_reply' ORDER BY id DESC LIMIT 1")).rows[0] as any;
+    assert(row, "slow_reply logged");
+    assert(/^2002 !roll \d+ ms: AI wording 1[23]\d\d ms, chat pace \d+ ms, Twitch \d+ ms, other \d+ ms$/.test(String(row.detail)), String(row.detail));
+
+    // Rewording off: the same command is quick and isn't logged.
+    setRewordEnabled(false);
+    await command();
+    assertEquals(replyTimingStats.replies, before.replies + 2);
+    assertEquals(replyTimingStats.slow, before.slow + 1);
   },
 });

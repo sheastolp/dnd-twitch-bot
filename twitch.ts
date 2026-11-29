@@ -7,6 +7,7 @@ import { claimWhisperNotice, defer, forgetWhisperIntro, getBotUserToken, getRepl
 import { saveReplyPage } from "./replypages.ts";
 import { recordMonitorEvent, sqlite } from "./db.ts";
 import { aiWordReply, type RewordGuard } from "./ai_voice.ts";
+import { addReplyTime, noteReplySent } from "./reply_timing.ts";
 
 export const env = (name: string) => {
   const value = Deno.env.get(name);
@@ -31,7 +32,10 @@ async function waitForChatSlot(broadcasterId: string) {
   const nextAt = nextChatSendAtByChannel.get(broadcasterId) ?? 0;
   const wait = Math.max(0, nextAt - now);
   nextChatSendAtByChannel.set(broadcasterId, Math.max(now, nextAt) + GLOBAL_CHAT_MIN_INTERVAL_MS);
-  if (wait) await sleep(wait);
+  if (wait) {
+    await sleep(wait);
+    addReplyTime("queue", wait);
+  }
 }
 
 function sleep(ms: number) {
@@ -152,7 +156,10 @@ export async function sendChatMessage(text: string, broadcasterId: string, names
   if (opts?.ai !== false) text = await aiWordReply(text, broadcasterId, opts?.aiGuard);
   // A one-message response gets the same nicknames and 2-appearances-per-name
   // cap (mentions.ts); parts of a longer one were already handled as a whole.
-  if (await whisperReplyInstead(text, broadcasterId, opts)) return true;
+  if (await whisperReplyInstead(text, broadcasterId, opts)) {
+    noteReplySent(broadcasterId);
+    return true;
+  }
   const guard = [...names, ...initiatorNames()];
   // The token lookup (cached; at worst one query or one Twitch call) runs
   // alongside the nickname lookup instead of after it. Failures surface in
@@ -181,6 +188,7 @@ export async function sendChatMessage(text: string, broadcasterId: string, names
         }),
       });
 
+    const postStarted = Date.now();
     let res = await send(await token);
     if (res.status === 401) {
       // Cached token was rejected (expired/revoked) — drop it and get a fresh one, once.
@@ -188,6 +196,7 @@ export async function sendChatMessage(text: string, broadcasterId: string, names
       await waitForChatSlot(broadcasterId);
       res = await send(await getAppToken());
     }
+    addReplyTime("twitch", Date.now() - postStarted);
     if (!res.ok && res.status !== 429) {
       console.error(`Twitch chat send failed: ${res.status}`);
     }
@@ -210,6 +219,7 @@ export async function sendChatMessage(text: string, broadcasterId: string, names
       return false;
     }
     if (opts?.log !== false) logReply(broadcasterId, message);
+    noteReplySent(broadcasterId); // how long the command waited for it (reply_timing.ts)
     return true;
   } catch (err) {
     console.error("sendChatMessage failed", err);
@@ -293,7 +303,10 @@ export async function sendChatMessages(
 ): Promise<boolean> {
   if (opts?.ai !== false) text = await aiWordReply(text, broadcasterId);
   const original = text;
-  if (await whisperReplyInstead(text, broadcasterId, { detail: opts?.detail })) return true;
+  if (await whisperReplyInstead(text, broadcasterId, { detail: opts?.detail })) {
+    noteReplySent(broadcasterId);
+    return true;
+  }
   const maxParts = opts?.maxParts ?? MAX_PARTS;
   // Battle logs shorten bare names; every name appears in full at most twice
   // per response. See mentions.ts.

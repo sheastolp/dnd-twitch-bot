@@ -26,6 +26,13 @@
 // its canned lines. Bot admins can also flip it from chat with !ai on|off
 // (anyone can ask !ai). Kept in table `bot_ai_power` (one row), so it
 // survives a restart.
+//
+// The reword switch, under it: whether plain replies (dice, gold, help…)
+// are offered to the AI for rewording (ai_voice.ts). Off by default, since
+// waiting for the AI made every command slow; on, a rewording gets 2.5 s at
+// most and never waits behind other AI work. !ai reword on|off (bot admins)
+// flips it from chat. Table `bot_ai_reword` (one row). The page also shows
+// how long command replies take (reply_timing.ts).
 
 import { sqlite } from "./sqlite.ts";
 import { escapeHtml } from "./utils.ts";
@@ -46,7 +53,8 @@ import {
 } from "./openai.ts";
 import { sendChatMessage } from "./twitch.ts";
 import { isBotAdminLogin } from "./bot_admins.ts";
-import { rewordStats } from "./ai_voice.ts";
+import { isRewordEnabled, rewordStats, setRewordEnabled } from "./ai_voice.ts";
+import { medianReplyMs, replyTimingStats, SLOW_REPLY_MS } from "./reply_timing.ts";
 import { babushkaStats } from "./babushka.ts";
 
 const MAX_MODEL_LEN = 200;
@@ -101,6 +109,29 @@ async function readPower() {
   powerChangedAt = Number(r?.updated_at ?? 0);
 }
 
+async function ensureRewordTable() {
+  await sqlite.execute(
+    `CREATE TABLE IF NOT EXISTS bot_ai_reword (id INTEGER PRIMARY KEY CHECK (id = 1), enabled INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL, updated_by TEXT NOT NULL DEFAULT '')`,
+  );
+}
+
+async function readReword() {
+  await ensureRewordTable();
+  const r = (await sqlite.execute("SELECT enabled FROM bot_ai_reword WHERE id = 1")).rows[0] as any;
+  setRewordEnabled(r ? Number(r.enabled) !== 0 : false);
+}
+
+/** Flips the reword switch (AI-worded plain replies) for every channel and saves it. */
+export async function setRewordSwitch(on: boolean, by: string) {
+  await ensureRewordTable();
+  await sqlite.execute(
+    `INSERT INTO bot_ai_reword (id, enabled, updated_at, updated_by) VALUES (1, ?, ?, ?)
+     ON CONFLICT(id) DO UPDATE SET enabled = excluded.enabled, updated_at = excluded.updated_at, updated_by = excluded.updated_by`,
+    [on ? 1 : 0, Date.now(), by],
+  );
+  await readReword();
+}
+
 /** Flips the AI switch for every channel and saves it. */
 export async function setAiSwitch(on: boolean, by: string) {
   await ensureAiPowerTable();
@@ -115,13 +146,41 @@ export async function setAiSwitch(on: boolean, by: string) {
 /** !ai — is the AI writing replies? !ai on|off flips it (bot admins only,
  * since it's one switch for every channel). True if it was an !ai command. */
 export async function handleAiSwitchCommand(chatMessage: string, chatter: string, display: string, broadcasterId: string): Promise<boolean> {
+  const rw = chatMessage.trim().match(/^!ai\s+reword(?:\s+(\S+))?\s*$/i);
+  if (rw) {
+    const want = (rw[1] ?? "status").toLowerCase();
+    if (want !== "on" && want !== "off") {
+      const on = isRewordEnabled();
+      await sendChatMessage(
+        `@${display} AI rewording of plain replies is ${on ? "on (2.5 s at most per reply)" : "off: plain replies go out straight away"}.${isBotAdminLogin(chatter) ? ` Switch with !ai reword ${on ? "off" : "on"}.` : ""}`,
+        broadcasterId,
+        [],
+        { ai: false },
+      );
+      return true;
+    }
+    if (!isBotAdminLogin(chatter)) {
+      await sendChatMessage(`@${display} only the bot's operator can switch AI rewording ${want}, since it's one switch for every channel.`, broadcasterId, [], { ai: false });
+      return true;
+    }
+    await setRewordSwitch(want === "on", chatter.toLowerCase());
+    await sendChatMessage(
+      want === "on"
+        ? `@${display} AI rewording is on. Plain replies get up to 2.5 s for the AI to reword them, then go out as written.`
+        : `@${display} AI rewording is off. Plain replies go out straight away, as written.`,
+      broadcasterId,
+      [],
+      { ai: false },
+    );
+    return true;
+  }
   const m = chatMessage.trim().match(/^!ai(?:\s+(\S+))?\s*$/i);
   if (!m) return false;
   const action = (m[1] ?? "status").toLowerCase();
   if (action !== "on" && action !== "off") {
     const on = isAiEnabled();
     await sendChatMessage(
-      `@${display} AI replies are ${on ? "on: the AI words GuildScribe's replies" : "off: GuildScribe uses its canned lines"}.${isBotAdminLogin(chatter) ? ` Switch with !ai ${on ? "off" : "on"}.` : ""}`,
+      `@${display} AI replies are ${on ? "on" : "off: GuildScribe uses its canned lines"}. Rewording of plain replies is ${isRewordEnabled() ? "on" : "off"}.${isBotAdminLogin(chatter) ? ` Switch with !ai ${on ? "off" : "on"} or !ai reword ${isRewordEnabled() ? "off" : "on"}.` : ""}`,
       broadcasterId,
     );
     return true;
@@ -133,7 +192,7 @@ export async function handleAiSwitchCommand(chatMessage: string, chatter: string
   await setAiSwitch(action === "on", chatter.toLowerCase());
   await sendChatMessage(
     action === "on"
-      ? `@${display} AI replies are on. The AI words GuildScribe's replies again.`
+      ? `@${display} AI replies are on: !haggle, NPCs, !askme and the babushka use the AI again.`
       : `@${display} AI replies are off. GuildScribe uses its canned lines and sends nothing to the AI.`,
     broadcasterId,
   );
@@ -157,6 +216,7 @@ export function loadAiSettings(): Promise<void> {
   const p = Promise.all([
     readSaved().catch((e) => console.error("ai settings load failed:", e)),
     readPower().catch((e) => console.error("ai switch load failed:", e)),
+    readReword().catch((e) => console.error("ai reword switch load failed:", e)),
   ]).then(() => {});
   setAiOverrideReady(p);
   return p;
@@ -251,17 +311,31 @@ function page(s: PageState): Response {
   const power = `<form method="post" action="/admin/ai" class="card ai-power ${on ? "is-on" : "is-off"}">${hiddenKey}
 <h3>AI replies: ${on ? "ON" : "OFF"}</h3>
 <p>${on
-    ? "The AI words every GuildScribe reply in chat (the bot still works out the dice, coins and names itself), and runs !haggle, NPCs, !askme and the @-mention babushka. If it's slow, busy or garbled, the canned line goes out instead."
+    ? "The AI runs !haggle, NPCs, !askme and the @-mention babushka (and rewords plain replies, if that's switched on below). If it's slow, busy or garbled, the canned line goes out instead."
     : "Nothing is sent to the AI. Every reply uses GuildScribe's canned lines, and !haggle, NPCs, !askme and the babushka answer with their built-in ones."}</p>
 <button type="submit" name="intent" value="${on ? "power_off" : "power_on"}" class="${on ? "ghost" : "ember"}" role="switch" aria-checked="${on}">${on ? "Turn AI off" : "Turn AI on"}</button>
-${on ? `<p class="small">Since GuildScribe started: <strong>${rewordStats.reworded}</strong> replies worded by the AI, <strong>${rewordStats.canned}</strong> sent canned instead (${rewordStats.busy} AI busy or slow, ${rewordStats.blocked} blocked for dropping a fact or coming out garbled, ${rewordStats.failed} errors). Blocked ones are on the operator logs as ai_reword_blocked.</p>
-<p class="small">@-mention babushka: <strong>${babushkaStats.ai}</strong> replies written by the AI, <strong>${babushkaStats.canned}</strong> canned grumbles instead (${babushkaStats.busy} AI still busy after the wait, ${babushkaStats.unusable} garbled or repeated tries, ${babushkaStats.failed} errors; ${babushkaStats.waited} waits for a busy AI, ${babushkaStats.retried} second tries). Details are on the operator logs as mention_reply_error.</p>` : ""}
+${on ? `<p class="small">@-mention babushka: <strong>${babushkaStats.ai}</strong> replies written by the AI, <strong>${babushkaStats.canned}</strong> canned grumbles instead (${babushkaStats.busy} AI still busy after the wait, ${babushkaStats.unusable} garbled or repeated tries, ${babushkaStats.failed} errors; ${babushkaStats.waited} waits for a busy AI, ${babushkaStats.retried} second tries). Details are on the operator logs as mention_reply_error.</p>` : ""}
 <p class="muted small">One switch for every channel. Bot admins can also type <code>!ai on</code> or <code>!ai off</code> in chat.${powerChangedAt ? ` Last switched ${new Date(powerChangedAt).toISOString().replace("T", " ").slice(0, 16)} UTC.` : ""}</p>
+</form>`;
+  const rw = isRewordEnabled();
+  const rewordTries = rewordStats.reworded + rewordStats.blocked + rewordStats.busy + rewordStats.failed;
+  const rewordAvg = rewordTries ? (rewordStats.totalMs / rewordTries / 1000).toFixed(1) : "";
+  const t = replyTimingStats;
+  const reword = `<form method="post" action="/admin/ai" class="card ai-power ${rw ? "is-on" : "is-off"}">${hiddenKey}
+<h3>AI rewording of plain replies: ${rw ? "ON" : "OFF"}</h3>
+<p>${rw
+    ? "Plain replies (dice, gold, help, toggles…) are offered to the AI to reword in GuildScribe's voice. Each one waits 2.5 s at most and never queues behind other AI work; after a slow answer, rewording rests for a minute."
+    : "Plain replies (dice, gold, help, toggles…) go out straight away, as GuildScribe wrote them. Turning this on lets the AI reword them, but every reply then waits for the AI (up to 2.5 s)."}</p>
+<button type="submit" name="intent" value="${rw ? "reword_off" : "reword_on"}" class="${rw ? "ghost" : "ember"}" role="switch" aria-checked="${rw}">${rw ? "Turn rewording off" : "Turn rewording on"}</button>
+${rw && on ? `<p class="small">Since GuildScribe started: <strong>${rewordStats.reworded}</strong> replies worded by the AI, <strong>${rewordStats.canned}</strong> sent as written instead (${rewordStats.busy} AI busy or slow, ${rewordStats.rested} while resting after a slow answer, ${rewordStats.blocked} blocked for dropping a fact or coming out garbled, ${rewordStats.failed} errors)${rewordAvg ? `, ${rewordAvg} s per try on average` : ""}. Blocked ones are on the operator logs as ai_reword_blocked.</p>` : ""}
+<p class="small">Command replies since GuildScribe started: <strong>${t.replies}</strong>${t.replies ? `, typically ${(medianReplyMs() / 1000).toFixed(1)} s, slowest ${(t.slowestMs / 1000).toFixed(1)} s (${escapeHtml(t.slowestCommand || "a reply")}); <strong>${t.slow}</strong> took over ${(SLOW_REPLY_MS / 1000).toFixed(1)} s and are on the operator logs as slow_reply, with where the time went` : ""}.</p>
+<p class="muted small">One switch for every channel. Bot admins can also type <code>!ai reword on</code> or <code>!ai reword off</code> in chat.</p>
 </form>`;
   const body = `<h1>AI model</h1>
 <p class="lede">Pick which AI GuildScribe uses to word its chat replies and for <code>!haggle</code>, NPCs, <code>!askme</code> and replies when someone @-tags the bot. It's one choice for every channel, and it takes effect straight away, with no restart. Leave a field blank to use what guildscribe.env says.</p>
 ${s.error ? `<p class="banner error">${escapeHtml(s.error)}</p>` : s.notice ? `<p class="banner ok">${escapeHtml(s.notice)}</p>` : ""}
 ${power}
+${reword}
 ${statusCard(cfg)}
 ${test}
 <form method="post" action="/admin/ai" class="card ai-form" autocomplete="off">${hiddenKey}
@@ -356,6 +430,7 @@ export async function handleAiAdminRoute(req: Request, url: URL, path: string): 
     if (!(await isOperatorRequest(req, key))) return operatorUnauthorized();
     await readSaved();
     await readPower();
+    await readReword();
     const cfg = currentAiConfig();
     return page({ key, ...(await tryListModels(cfg.baseUrl, cfg.apiKey)) });
   }
@@ -377,6 +452,14 @@ export async function handleAiAdminRoute(req: Request, url: URL, path: string): 
     return page({
       key,
       notice: intent === "power_on" ? "AI replies are on." : "AI replies are off: GuildScribe uses its canned lines and sends nothing to the AI.",
+    });
+  }
+
+  if (intent === "reword_on" || intent === "reword_off") {
+    await setRewordSwitch(intent === "reword_on", "admin page");
+    return page({
+      key,
+      notice: intent === "reword_on" ? "AI rewording is on: plain replies wait up to 2.5 s for the AI." : "AI rewording is off: plain replies go out straight away.",
     });
   }
 

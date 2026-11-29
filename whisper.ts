@@ -52,7 +52,15 @@ export const BOT_ANNOUNCE_SCOPE = "moderator:manage:announcements";
 /** command: the "!word" being answered, for the "something went wrong" reply. */
 export interface ReplyInitiator { userId: string; login: string; display: string; broadcasterId: string; command?: string }
 
-const requestScope = new AsyncLocalStorage<{ initiator?: ReplyInitiator; whisperReplies?: WhisperMode; whisperIntro?: WhisperIntro; whisperNoticed?: boolean; deferred: Promise<unknown>[] }>();
+/** How long this request's first reply took, piece by piece (reply_timing.ts). */
+export type ReplyClock = { startedAt: number; ai: number; queue: number; twitch: number; done: boolean };
+
+const requestScope = new AsyncLocalStorage<{ initiator?: ReplyInitiator; whisperReplies?: WhisperMode; whisperIntro?: WhisperIntro; whisperNoticed?: boolean; deferred: Promise<unknown>[]; clock?: ReplyClock }>();
+
+/** This request's reply clock (started when the request began), or undefined outside a request. */
+export function replyClock(): ReplyClock | undefined {
+  return requestScope.getStore()?.clock;
+}
 
 /** True the first time it's called in a request: the "check your whispers"
  * chat notice (twitch.ts noteWhisperSent) is posted at most once per command. */
@@ -67,7 +75,7 @@ export function claimWhisperNotice(): boolean {
  * Work handed to defer() runs alongside the request and is awaited before
  * the response is returned, so the isolate isn't torn down mid-write. */
 export function runRequestScope<T>(fn: () => Promise<T>): Promise<T> {
-  const store = { deferred: [] as Promise<unknown>[] };
+  const store = { deferred: [] as Promise<unknown>[], clock: { startedAt: Date.now(), ai: 0, queue: 0, twitch: 0, done: false } };
   return requestScope.run(store, async () => {
     try {
       return await fn();
