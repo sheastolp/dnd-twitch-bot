@@ -24,14 +24,18 @@
 // AI replies go through openai.ts (OpenAI, Ollama or the AI Pool, see
 // there), same pattern as npcs.ts / haggle.ts. MENTION_REPLY_MODEL picks the
 // model when none is picked on /admin/ai. She waits up to
-// MENTION_REPLY_TIMEOUT_S (20) for the AI before grumbling a canned line.
+// MENTION_REPLY_TIMEOUT_S (90) for the AI before grumbling a canned line:
+// the AI Pool is shared (Rosin, other bots), and the streamer would rather
+// she waits for a real answer than grumbles. A busy answer (503/429, a 5xx,
+// a dropped connection) is asked again after a short wait while time is
+// left; canned lines are for the AI being off, or still failing after that.
 
 import { ensureOrrery, orreryBotPerson, orreryPromptLine } from "./orrery.ts";
 import { isAiBusy, isAiEnabled, isAiOff, OpenAI } from "./openai.ts";
 import { cleanChatReply, junkReason, junkSample } from "./ai_reply.ts";
 import { getChannelInfo, sendChatMessages } from "./twitch.ts";
 import { recentChatLines } from "./chat_context.ts";
-import { compactText, pick } from "./utils.ts";
+import { compactText } from "./utils.ts";
 import { recordMonitorEvent } from "./db.ts";
 import { botLogin } from "./rob.ts";
 
@@ -41,7 +45,7 @@ const MODEL = Deno.env.get("MENTION_REPLY_MODEL") ?? "gpt-4o-mini";
 const MAX_MESSAGE_LEN = 400;
 const MAX_REPLY_LEN = 400;
 const REPLY_MAX_TOKENS = 220;
-const TIMEOUT_MS = Math.max(5, Number(Deno.env.get("MENTION_REPLY_TIMEOUT_S") ?? "20")) * 1000;
+const TIMEOUT_MS = Math.max(5, Number(Deno.env.get("MENTION_REPLY_TIMEOUT_S") ?? "90")) * 1000;
 const USER_COOLDOWN_MS = Math.max(0, Number(Deno.env.get("MENTION_REPLY_USER_COOLDOWN_S") ?? "5")) * 1000;
 const CHANNEL_COOLDOWN_MS = Math.max(0, Number(Deno.env.get("MENTION_REPLY_CHANNEL_COOLDOWN_S") ?? "1")) * 1000;
 /** Exchanges (user + reply) kept per channel for context. */
@@ -50,6 +54,17 @@ const HISTORY_PAIRS = 6;
 const CONTEXT_LINES = 12;
 /** A second try only starts with at least this much of her time left. */
 const MIN_RETRY_MS = 5000;
+/** First wait after a busy answer from the AI; doubles up to the max. */
+const BUSY_WAIT_MS = Math.max(50, Number(Deno.env.get("MENTION_REPLY_BUSY_WAIT_MS") ?? "1500"));
+const BUSY_WAIT_MAX_MS = 6000;
+
+/** A busy or flaky answer worth asking again: 429, any 5xx, or a dropped
+ * connection. Not her own time running out (nothing left to wait for). */
+function isTransient(e: unknown): boolean {
+  const name = (e as any)?.name ?? "";
+  if (name === "TimeoutError" || name === "AbortError" || name === "AiBusyError") return false;
+  return /HTTP (?:429|5\d\d)\b/.test(String(e)) || e instanceof TypeError;
+}
 
 const SYSTEM_PROMPT = [
   `You are GuildScribe, the chat bot of a Dungeons & Dragons-flavored Twitch community. In chat you are Babushka: a sharp, sour old Russian grandmother who speaks English with a thick accent.`,
@@ -66,6 +81,9 @@ const SYSTEM_PROMPT = [
 
 // Used only when the AI is off, busy or failing. Grumpy but never a
 // brush-off: she always sounds like she's listening, and never says "nyet".
+// cannedReply() picks by what the viewer sent (a greeting, a question or
+// anything else), echoes their own words in many of them ({echo}), and
+// doesn't reuse a line the channel saw in its last CANNED_NO_REPEAT.
 const FALLBACK_LINES = [
   "Ay-yay-yay, so much noise in this chat. Sit, sit, babushka is listening. Mostly.",
   "Da, da, I hear you. My ears are old, but they work better than your posture.",
@@ -81,7 +99,97 @@ const FALLBACK_LINES = [
   "Grumpy? Me? I am delighted. This is my delighted face.",
   "Nu, what is it, my little potato? Babushka has whole afternoon. And opinions.",
   "Da, I read it. Twice. Is still chat, but I like that you asked me.",
+  "My cat would have something to say about this. She is wiser than most people in this chat.",
+  "You know what fixes this? Borscht. You know what fixes borscht? Nothing, borscht is perfect.",
+  "Babushka is thinking. Do not rush. Last time somebody rushed me was 1974.",
+  "Hmph. I have seen goblins with better manners, but you are trying. I see effort.",
+  "Is very modern, this chat. I do not trust it. But you, I trust a little.",
+  "Da, keep talking. I knit while you talk. Scarf is almost long enough for whole chat.",
+  "Ay, you make old woman smile. Do not tell anyone, I have reputation.",
+  "Nu, so dramatic. In my village we save drama for weddings and potato harvest.",
+  "Good, good. Now sit straight. Babushka can hear you slouching.",
+  "I agree. Also I disagree. Is called wisdom, you will understand when you are ninety.",
 ];
+
+const GREETING_LINES = [
+  "Hello, hello. You came to visit babushka? Good. Take off shoes, there is soup.",
+  "Ah, finally somebody says hello properly. Rest of chat was raised by wolves.",
+  "Da, hello to you too. You look tired. Sit, I bring tea.",
+  "Hello, my dear. Babushka is fine. Knees are terrible, but spirit is excellent.",
+  "{echo}? Such nice manners. Your mother raised you well. Tell her I said so.",
+  "Ay, a visitor! Wait, I put on good scarf. Okay. Now hello.",
+  "Hello, hello. Wipe feet first. Even in chat, wipe feet.",
+  "{echo}, you say. Same to you, little potato. Now what is news?",
+];
+
+const QUESTION_LINES = [
+  "\"{echo}?\" Big question for old woman. Give me minute, I think while soup cooks.",
+  "You ask \"{echo}?\" Hmph. Good question. Better than most in this chat.",
+  "\"{echo}?\" I know answer, but answer costs one compliment for babushka.",
+  "Ay, \"{echo}?\" In my village we ask this to wise goat. Goat is busy, so ask me again in a moment.",
+  "\"{echo}?\" Da, I have opinions. Many. Let me pick best one and come back.",
+  "Such question! \"{echo}?\" My brain is old cabinet, I must find right drawer.",
+  "\"{echo}?\" Is like asking how long to boil potato. Depends on potato. Ask me again, I tell you properly.",
+  "Hmph, \"{echo}?\" Every week somebody asks babushka this. Every week I sigh. Then I answer. Ask again.",
+];
+
+const COMMENT_LINES = [
+  "\"{echo}\", you say. Hmph. Not bad. I have heard worse from my brother-in-law.",
+  "\"{echo}\"? Da, da. Babushka agrees. Partly. Mostly. Little bit.",
+  "You say \"{echo}\" like this is news. Babushka knew this in 1962.",
+  "\"{echo}\". Hmph. I write this down in my book of things young people say.",
+  "Ay, \"{echo}\". Is very poetic. Too poetic. Eat something.",
+  "\"{echo}\"? Good. Now say it again with your coat on, is cold.",
+  "\"{echo}\", da. My late husband said same thing once. Then he fell in river. Be careful.",
+  "I hear \"{echo}\" and I think: this one has good heart, bad posture.",
+];
+
+/** How many of a channel's last canned lines are never reused. */
+const CANNED_NO_REPEAT = 24;
+const recentCanned = new Map<string, string[]>();
+
+/** Up to six of the viewer's own words, safe to say back to them: letters,
+ * digits, spaces and apostrophes only, no links or tags. "" if nothing fits. */
+export function echoOf(message: string): string {
+  const text = message.replace(/https?:\/\/\S+/gi, " ").replace(/@\w+/g, " ").replace(/\s+/g, " ").trim();
+  if (!text) return "";
+  const parts = text.split(/(?<=[.!?…])\s+/).map((p) => p.trim()).filter(Boolean);
+  // A question they asked, or else the first thing they said.
+  const chosen = [...parts].reverse().find((p) => p.includes("?")) ?? parts[0];
+  const words = chosen.replace(/[^\p{L}\p{N}' ]+/gu, " ").replace(/\s+/g, " ").trim().split(" ").filter(Boolean);
+  if (!words.length) return "";
+  const echo = words.slice(0, 6).join(" ");
+  return echo.length > 48 || !/\p{L}{2}/u.test(echo) ? "" : echo;
+}
+
+/** What kind of message it was, for her canned line. */
+export function messageKind(message: string): "greeting" | "question" | "comment" | "empty" {
+  const t = message.trim().toLowerCase();
+  if (!t) return "empty";
+  if (/^(?:hi|hello|hey|heya|howdy|hiya|yo|greetings|good (?:morning|afternoon|evening|day)|privet|zdravstvuyte)\b/.test(t) || /\bhello\b/.test(t)) return "greeting";
+  if (t.includes("?")) return "question";
+  return "comment";
+}
+
+/** A canned line for when the AI can't answer: picked for the kind of
+ * message, with the viewer's words in it where that fits, and never one
+ * this channel saw lately. */
+export function cannedReply(broadcasterId: string, message: string, rnd: () => number = Math.random): string {
+  const echo = echoOf(message);
+  const kind = messageKind(message);
+  const typed = kind === "greeting" ? GREETING_LINES : kind === "question" ? QUESTION_LINES : kind === "comment" ? COMMENT_LINES : [];
+  // The ones that echo only when there is something to echo.
+  const usable = (list: string[]) => list.filter((l) => echo || !l.includes("{echo}"));
+  const recent = recentCanned.get(broadcasterId) ?? [];
+  const fresh = (list: string[]) => list.filter((l) => !recent.includes(l));
+  // Mostly the kind that fits the message; now and then a general grumble.
+  let pool = fresh(usable(typed));
+  if (!pool.length || rnd() < 0.3) pool = [...pool, ...fresh(FALLBACK_LINES)];
+  if (!pool.length) pool = [...usable(typed), ...FALLBACK_LINES].filter((l) => l !== recent.at(-1));
+  const line = pool[Math.floor(rnd() * pool.length) % pool.length];
+  recentCanned.set(broadcasterId, [...recent, line].slice(-CANNED_NO_REPEAT));
+  return line.replaceAll("{echo}", echo).replace(/^(\p{Ll})/u, (c) => c.toUpperCase());
+}
 
 // Who she is in the Grand Orrery comes from the Orrery itself (her person
 // record, orrery.ts), never from text written here.
@@ -98,7 +206,7 @@ const lastUserReply = new Map<string, number>();
 const lastChannelReply = new Map<string, number>();
 
 /** How her replies went since GuildScribe started, for /admin/ai. */
-export const babushkaStats = { ai: 0, canned: 0, busy: 0, unusable: 0, failed: 0, retried: 0 };
+export const babushkaStats = { ai: 0, canned: 0, busy: 0, unusable: 0, failed: 0, retried: 0, waited: 0 };
 
 /** Test hook: forgets every channel's conversation and cooldowns. */
 export function resetBabushka() {
@@ -106,6 +214,7 @@ export function resetBabushka() {
   lastUserReply.clear();
   lastChannelReply.clear();
   streamInfo.clear();
+  recentCanned.clear();
   for (const k of Object.keys(babushkaStats) as (keyof typeof babushkaStats)[]) babushkaStats[k] = 0;
 }
 
@@ -178,7 +287,7 @@ function normalized(text: string): string {
 
 /** Test hook: her canned lines. */
 export function fallbackLines(): readonly string[] {
-  return FALLBACK_LINES;
+  return [...FALLBACK_LINES, ...GREETING_LINES, ...QUESTION_LINES, ...COMMENT_LINES];
 }
 
 /** True if `reply` is (nearly) one she already said in this chat, or one of
@@ -186,7 +295,7 @@ export function fallbackLines(): readonly string[] {
 export function isRepeatReply(reply: string, earlier: string[]): boolean {
   const r = normalized(reply);
   if (!r) return false;
-  return [...earlier, ...FALLBACK_LINES].some((e) => {
+  return [...earlier, ...FALLBACK_LINES, ...[...GREETING_LINES, ...QUESTION_LINES, ...COMMENT_LINES].filter((l) => !l.includes("{echo}"))].some((e) => {
     const n = normalized(e);
     return n === r || (r.length >= 30 && n.length >= 30 && (n.includes(r) || r.includes(n)));
   });
@@ -262,22 +371,37 @@ async function generateReply(
     const chat = chatContext(broadcasterId, chatter, rawMessage);
     const stream = await streamInfoFor(broadcasterId);
     const earlier = past.filter((t) => t.role === "assistant").map((t) => t.content);
-    for (let attempt = 0; attempt < 2; attempt++) {
+    let attempt = 0;
+    let waits = 0;
+    while (attempt < 2) {
       const left = deadline - Date.now();
-      if (attempt > 0) {
-        if (left < MIN_RETRY_MS) break;
-        babushkaStats.retried++;
+      if (attempt > 0 && left < MIN_RETRY_MS) break;
+      let completion: any;
+      try {
+        // openai.ts drops the sampling settings for OpenAI reasoning models.
+        completion = await openai.chat.completions.create({
+          model: MODEL,
+          max_completion_tokens: REPLY_MAX_TOKENS,
+          temperature: attempt ? 1.0 : 0.85,
+          top_p: 0.92,
+          presence_penalty: 0.6,
+          frequency_penalty: 0.3,
+          messages: buildMessages({ system, history: past, display, message, chat, stream, retry: attempt > 0 }),
+        }, { timeoutMs: Math.max(1, left), priority: true });
+      } catch (e) {
+        // The shared AI Pool said "busy" or hiccuped: wait a moment and ask
+        // again while there's time, rather than grumbling straight away.
+        const pause = Math.min(BUSY_WAIT_MAX_MS, BUSY_WAIT_MS * 2 ** waits);
+        if (isTransient(e) && deadline - Date.now() > pause + MIN_RETRY_MS) {
+          waits++;
+          babushkaStats.waited++;
+          await new Promise((r) => setTimeout(r, pause));
+          continue;
+        }
+        throw e;
       }
-      // openai.ts drops the sampling settings for OpenAI reasoning models.
-      const completion = await openai.chat.completions.create({
-        model: MODEL,
-        max_completion_tokens: REPLY_MAX_TOKENS,
-        temperature: attempt ? 1.0 : 0.85,
-        top_p: 0.92,
-        presence_penalty: 0.6,
-        frequency_penalty: 0.3,
-        messages: buildMessages({ system, history: past, display, message, chat, stream, retry: attempt > 0 }),
-      }, { timeoutMs: Math.max(1, left), priority: true });
+      if (attempt > 0) babushkaStats.retried++;
+      attempt++;
       const raw = String(completion.choices?.[0]?.message?.content ?? "");
       const reply = deNyet(cleanChatReply(stripSpeakerLabel(raw), [], MAX_REPLY_LEN))
         .replace(/(^|\s)@(?=[A-Za-z0-9_])/g, "$1"); // she tags nobody; the reply's own @tag is added below
@@ -331,6 +455,6 @@ export async function maybeReplyToMention(
       { role: "assistant", content: generated },
     ]);
   } else babushkaStats.canned++;
-  await sendChatMessages(`@${display} ${deNyet(generated ?? pick(FALLBACK_LINES))}`, broadcasterId, { ai: false });
+  await sendChatMessages(`@${display} ${deNyet(generated ?? cannedReply(broadcasterId, message))}`, broadcasterId, { ai: false });
   return true;
 }

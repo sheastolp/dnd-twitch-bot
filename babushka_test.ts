@@ -12,6 +12,7 @@ Deno.env.set("ORRERY_NO_TIMER", "1");
 Deno.env.set("MENTION_REPLY_USER_COOLDOWN_S", "0");
 Deno.env.set("MENTION_REPLY_CHANNEL_COOLDOWN_S", "0");
 Deno.env.set("TWITCH_BOT_LOGIN", "guildscribebot");
+Deno.env.set("MENTION_REPLY_BUSY_WAIT_MS", "50");
 for (const k of ["TWITCH_CLIENT_ID", "TWITCH_CLIENT_SECRET", "TWITCH_BOT_ID"]) Deno.env.set(k, "test");
 
 // Twitch: chat messages land in `sent`; the channel is playing Baldur's
@@ -39,7 +40,7 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
   return Response.json({ data: [] });
 }) as typeof fetch;
 
-const { babushkaStats, buildMessages, deNyet, fallbackLines, isRepeatReply, maybeReplyToMention, openerOf, resetBabushka } = await import("./babushka.ts");
+const { babushkaStats, buildMessages, cannedReply, deNyet, echoOf, fallbackLines, isRepeatReply, messageKind, maybeReplyToMention, openerOf, resetBabushka } = await import("./babushka.ts");
 const { clearChatLines, noteChatLine, recentChatLines } = await import("./chat_context.ts");
 const { setAiEnabled, setAiOverride } = await import("./openai.ts");
 const { ensureTables } = await import("./db_schema.ts");
@@ -163,7 +164,7 @@ Deno.test({
   fn: async () => {
     resetBabushka();
     clearChatLines();
-    reset(500);
+    reset(401); // a real failure (500s count as busy and are asked again)
     await maybeReplyToMention("@GuildScribeBot hello", "bob", "Bob", CH, false);
     assertEquals(sent.length, 1);
     assert(sent[0].startsWith("@Bob "));
@@ -212,4 +213,42 @@ Deno.test({
     assertEquals(sent, ["@Bob No, malchik, goblins are not friends. No!"]);
     assert(!JSON.stringify(aiAsked[0].messages[0]).includes("(da, nyet"));
   },
+});
+
+Deno.test({
+  name: "a busy AI is waited for and asked again, not answered with a canned line",
+  ...opts,
+  fn: async () => {
+    resetBabushka();
+    clearChatLines();
+    reset(503, 429, 502, "Stew? Da, good stew needs time, like good stream. Raise mug, RosinHost.");
+    await maybeReplyToMention("@GuildScribeBot Let's raise a mug for those who miss their turns at the bar!", "rosinhost", "RosinHost", CH, false);
+    assertEquals(aiAsked.length, 4);
+    assertEquals(sent, ["@RosinHost Stew? Da, good stew needs time, like good stream. Raise mug, RosinHost."]);
+    assertEquals(babushkaStats.waited, 3);
+    assertEquals(babushkaStats.canned, 0);
+  },
+});
+
+Deno.test("canned lines fit the message, echo the viewer's words and don't repeat", () => {
+  resetBabushka();
+  assertEquals(messageKind("Hello babushka, it is a joy to have you here!"), "greeting");
+  assertEquals(messageKind("Oh, a fine question! What's on your mind today?"), "question");
+  assertEquals(messageKind("Let's raise a mug for those who miss their turns"), "comment");
+  assertEquals(echoOf("Oh, a fine question! I'd say our stream is stew. What's on your mind today?"), "What's on your mind today");
+  assertEquals(echoOf("see https://x.test and @Bob 🎉🎉"), "see and");
+  assertEquals(echoOf("🎉🎉🎉"), "");
+  const q = "Oh, a fine question! What's on your mind today?";
+  const seen = new Set<string>();
+  for (let i = 0; i < 24; i++) {
+    const line = cannedReply("ch-x", q);
+    assert(!seen.has(line), `repeated: ${line}`);
+    seen.add(line);
+    assert(!/nyet|\{echo\}/i.test(line), line);
+  }
+  // Questions mostly get a question line that quotes them.
+  const quoting = [...seen].filter((l) => l.includes("What's on your mind today")).length;
+  assert(quoting >= 6, `only ${quoting} quoted the question`);
+  // Nothing to echo: no empty quotes.
+  for (let i = 0; i < 10; i++) assert(!cannedReply("ch-y", "🎉🎉🎉 ?").includes(`""`));
 });
