@@ -30,6 +30,7 @@ import { getBroadcasterAdToken } from "./ads_db.ts";
 import { recordMonitorEvent } from "./db.ts";
 import { banChatUser, sendChatMessage } from "./twitch.ts";
 import { pick } from "./utils.ts";
+import { isEstablishedChatter } from "./first_chatter.ts";
 import {
   describeMatch,
   ensureAutoBanHistoryTables,
@@ -45,6 +46,7 @@ import {
 } from "./autoban_history.ts";
 import {
   currentLearnMode,
+  DOMAIN_PITCH,
   ensureAutoBanWordTables,
   findMatch,
   isUserIgnored,
@@ -206,6 +208,9 @@ export async function maybeAutoBan(
   if (!(await isAutoBanEnabledCached(broadcasterId))) return false;
   if (await isUserIgnored(broadcasterId, chatterLogin)) return false;
   let match = await findMatch(broadcasterId, chatMessage);
+  // "Best viewers with streamboo .com" (DOMAIN_PITCH) bans newcomers only; a
+  // regular talking about a site they used goes on to the learner as before.
+  if (match?.phrase === DOMAIN_PITCH && await isEstablishedChatter(broadcasterId, chatterLogin)) match = null;
   // No phrase matched: check the ban history (autoban_history.ts) — a repeat
   // of a banned message, or a bot-farm name with a promo message. Learning
   // mode decides: auto bans, suggest queues it for review, off skips it.
@@ -305,6 +310,7 @@ async function sweepRecent(token: string, broadcasterId: string, bannedId: strin
     const viaPhrase = !!phrase && phraseMatches(normalizeText(m.message), phrase);
     if (!viaPhrase && !(byMessage && sameMessage(bannedMessage, m.message))) continue;
     if (await isUserIgnored(broadcasterId, m.login)) continue;
+    if (viaPhrase && phrase === DOMAIN_PITCH && await isEstablishedChatter(broadcasterId, m.login)) continue;
     const reason = viaPhrase ? banReason(phrase!) : "Auto-ban: same message as a chatter banned with it (GuildScribe)";
     const result = await banChatUser(token, broadcasterId, broadcasterId, m.userId, reason);
     await forgetRecent(broadcasterId, m.userId);

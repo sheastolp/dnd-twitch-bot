@@ -27,10 +27,12 @@
 // it must compile, must not match an empty or everyday message, and must not
 // nest repeats like (a+)+ or use back-references, which could stall the bot.
 //
-// Built-in pitch. Besides the list, every channel with auto-ban on catches
+// Built-in pitches. Besides the list, every channel with auto-ban on catches
 // the domain-less "want to try 20 extra viewers? Search <brand>" sellers
-// (isViewerPitch) — it has no list entry, so it can't be switched off there;
-// the ignore list still applies.
+// (isViewerPitch), and the number-free "Best viewers with streamboo .com"
+// sellers (isDomainPitch, only for chatters who aren't established regulars).
+// Neither has a list entry, so they can't be switched off there; the ignore
+// list still applies.
 //
 // Learning. Spam bots rotate their wording and usernames but keep their
 // domain and their pitch, so two signals feed the list:
@@ -84,6 +86,9 @@ const SAFE_DOMAINS = new Set([
 
 // ── Normalization ──
 
+// Top-level domains spam bots use; shared by normalizeText and DOMAIN_RE.
+const TLD_ALT = "com|net|org|io|gg|tv|xyz|shop|store|site|online|live|pro|top|ru|cc|info|biz|app|link|click";
+
 // One-character look-alikes, folded by fold() (used by the ban history and
 // for regex entries). Ambiguous ones pick the likelier letter.
 const LOOKALIKES: Record<string, string> = {
@@ -108,6 +113,13 @@ const LOOKALIKE_RE = new RegExp(`[${Object.keys(LOOKALIKES).map(classEscape).joi
 // bidi controls, word joiners, Hangul fillers, variation selectors, tags.
 const INVISIBLE_RE = /[­͏̀-ͯ؜ᅟᅠ឴឵᠋-᠎​-‏‪-‮⁠-⁯ㅤ︀-️﻿ﾠ]|\udb40[\udc00-\udc7f]/g;
 
+// A domain's dot written out, spaced out or swapped for a look-alike, right
+// before a TLD (see normalizeText).
+const SPLIT_DOT_RE = new RegExp(
+  String.raw`(?:\s*[\(\[\{]\s*(?:\.|dot)\s*[\)\]\}]\s*|\s+(?:\.|dot)\s+|\s+\.|\s*[。｡·•∙⋅]\s*)(?=(?:${TLD_ALT})\b)`,
+  "g",
+);
+
 /** Lowercase, strip invisible/combining marks, collapse whitespace and
  * rejoin obfuscated domains. Digits are kept (domains and real words use
  * them); lookalikes are folded only in the separate `folded` form. */
@@ -116,10 +128,11 @@ export function normalizeText(text: string): string {
     .normalize("NFKD")
     .replace(INVISIBLE_RE, "")
     .toLowerCase()
-    // "grow dot com", "grow (dot) com", "grow [.] com", "grow . com" → "grow.com".
+    // "grow dot com", "grow (dot) com", "grow [.] com", "grow . com",
+    // "grow .com" and look-alike dots ("grow。com", "grow•com") → "grow.com".
     // A bare ". " is left alone so sentence breaks ("thanks all. com...") don't
     // turn into domains.
-    .replace(/(?:\s*[\(\[\{]\s*(?:\.|dot)\s*[\)\]\}]\s*|\s+(?:\.|dot)\s+)(?=(?:com|net|org|io|gg|tv|xyz|shop|store|site|online|live|pro|top|ru|cc|info|biz|app|link|click)\b)/g, ".")
+    .replace(SPLIT_DOT_RE, ".")
     .replace(/\s+/g, " ")
     .trim();
 }
@@ -297,6 +310,8 @@ function matcherFor(phrase: string): Matcher | null {
   if (m !== undefined) return m;
   if (phrase === BUILTIN_PITCH) {
     m = (n) => isViewerPitch(n);
+  } else if (phrase === DOMAIN_PITCH) {
+    m = (n) => isDomainPitch(n);
   } else if (isRegexEntry(phrase)) {
     const re = compileRegexEntry(phrase);
     m = typeof re === "string" ? null : (n, f) => re.test(n) || re.test(f);
@@ -317,7 +332,7 @@ export function phraseMatches(normalized: string, phrase: string, folded = fold(
 
 // ── Spam heuristic (used only for learning, never to ban on its own) ──
 
-const DOMAIN_RE = /\b([a-z0-9][a-z0-9-]{1,40}(?:\.[a-z0-9-]{1,40})*\.(?:com|net|org|io|gg|tv|xyz|shop|store|site|online|live|pro|top|ru|cc|info|biz|app|link|click))\b/g;
+const DOMAIN_RE = new RegExp(String.raw`\b([a-z0-9][a-z0-9-]{1,40}(?:\.[a-z0-9-]{1,40})*\.(?:${TLD_ALT}))\b`, "g");
 
 const PROMO_SIGNALS: RegExp[] = [
   /\bviewers?\b/, /\bfollowers?\b/, /\bviewbots?\b/, /\bsubscribers?\b/, /\bprimes?\b/,
@@ -327,9 +342,13 @@ const PROMO_SIGNALS: RegExp[] = [
   /\bdm me\b/, /\bfree (?:trial|viewers|followers)\b/, /\bbuy\b/, /\bpromo(?:tion)?\b/,
 ];
 
+// Folds only the non-ASCII look-alikes ("strеamboo.com" with a Cyrillic е),
+// so digits in a real domain ("boo2.com") are kept.
+const foldNonAscii = (text: string) => text.replace(/[^\x00-\x7f]/g, (c) => LOOKALIKES[c] ?? c);
+
 export function extractDomains(normalized: string): string[] {
   const out = new Set<string>();
-  for (const m of normalized.matchAll(DOMAIN_RE)) {
+  for (const m of foldNonAscii(normalized).matchAll(DOMAIN_RE)) {
     const d = m[1].replace(/^www\./, "");
     if (!SAFE_DOMAINS.has(d) && ![...SAFE_DOMAINS].some((s) => d.endsWith(`.${s}`))) out.add(d);
   }
@@ -376,6 +395,34 @@ export function isViewerPitch(normalized: string): boolean {
   const t = pitchFold(normalized);
   if (PITCH_ASK_RE.test(t)) return true;
   return PITCH_OFFER_RE.test(t) && (PITCH_CTA_RE.test(t) || extractDomains(normalized).length > 0);
+}
+
+// ── Built-in domain pitch ──
+//
+// The number-free sellers: "Best viewers with streamboo .com", "cheap
+// followers at growfast dot net", "Get real viewers → x.com". Three parts,
+// all needed: a seller's word, an audience word, and a domain that isn't a
+// well-known site (or a "brand com" with the dot left out). Because a regular
+// can still say "I got more viewers since I used site.com", autoban.ts only
+// bans for this one when the chatter isn't an established regular
+// (isEstablishedChatter in first_chatter.ts); spam bots are fresh accounts.
+export const DOMAIN_PITCH = "viewer-selling link";
+const PITCH_AUDIENCE_RE = /\b(?:viewers?|followers?|views|subs|subscribers?|primes?|viewbots?|chatters|viewership|audience)\b/;
+const PITCH_SELL_RE = new RegExp(
+  String.raw`\b(?:best|cheap(?:est)?|buy|get|gain|real|free|more|boost|grow|increase|promote|quality|affordable|instant|organic|active|top|fast|guaranteed)\b` +
+    String.raw`|\b(?:for|to)\s+(?:your|ur)\s+(?:stream|channel)\b|\bbecome\s+(?:famous|popular)\b|\bremove (?:the )?spaces?\b`,
+);
+// "streamboo com": a brand and a bare TLD word with the dot dropped. Only the
+// TLDs that aren't everyday words (not net/org: "the org"), and only inside
+// a pitch.
+const DOTLESS_DOMAIN_RE = /\b[a-z][a-z0-9-]{2,40}\s+(?:com|xyz|ru)\b/;
+
+/** Whether the (normalized) message sells viewers/followers and names a
+ * domain. Not a ban on its own for regulars — see DOMAIN_PITCH. */
+export function isDomainPitch(normalized: string): boolean {
+  const t = pitchFold(normalized);
+  if (!PITCH_AUDIENCE_RE.test(t) || !PITCH_SELL_RE.test(t)) return false;
+  return extractDomains(normalized).length > 0 || DOTLESS_DOMAIN_RE.test(foldNonAscii(normalized));
 }
 
 // ── Persistence ──
@@ -577,14 +624,16 @@ export async function isUserIgnored(broadcasterId: string, login: string): Promi
 }
 
 /** The active phrase this message trips, if any — or the built-in viewer
- * pitch (id 0, so recordHit touches no row). */
+ * pitch, or the built-in domain pitch (id 0, so recordHit touches no row;
+ * the caller decides whether DOMAIN_PITCH applies to this chatter). */
 export async function findMatch(broadcasterId: string, chatMessage: string): Promise<{ id: number; phrase: string } | null> {
   const state = await loadState(broadcasterId);
   const normalized = normalizeText(chatMessage);
   const folded = fold(normalized);
   const hit = state.active.find((w) => phraseMatches(normalized, w.phrase, folded));
   if (hit) return hit;
-  return isViewerPitch(normalized) ? { id: 0, phrase: BUILTIN_PITCH } : null;
+  if (isViewerPitch(normalized)) return { id: 0, phrase: BUILTIN_PITCH };
+  return isDomainPitch(normalized) ? { id: 0, phrase: DOMAIN_PITCH } : null;
 }
 
 export async function recordHit(broadcasterId: string, id: number) {

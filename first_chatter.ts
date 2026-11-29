@@ -67,6 +67,22 @@ async function stillLearning(broadcasterId: string): Promise<boolean> {
   return Date.now() - since < LEARNING_MS;
 }
 
+// How long a chatter has to have been around to count as a regular.
+export const ESTABLISHED_AFTER_MS = 24 * 60 * 60_000;
+
+/** True if this login first chatted in the channel at least a day ago (or
+ * was already known when tracking began). Auto-ban's domain pitch
+ * (autoban_words.ts) leaves these regulars alone; a spam bot is never one.
+ * Read-only: doesn't mark the chatter as seen. */
+export async function isEstablishedChatter(broadcasterId: string, login: string, now = Date.now()): Promise<boolean> {
+  const res = await sqlite.execute("SELECT first_seen FROM chatters_seen WHERE broadcaster_id = ? AND username = ?", [
+    broadcasterId,
+    login.toLowerCase(),
+  ]);
+  if (!res.rows.length) return false;
+  return now - Number(res.rows[0].first_seen) >= ESTABLISHED_AFTER_MS;
+}
+
 const PLAY_PATTERNS: RegExp[] = [
   /\b(?:can|could|may|lemme|let)\s+(?:i|me|we|us)\s+(?:please\s+|pls\s+|plz\s+)?(?:play|join|hop\s+in|jump\s+in|squad\s+up|team\s+up|duo|queue)\b/,
   /\b(?:i|we)\s+(?:wanna|want\s+to|would\s+like\s+to|'d\s+like\s+to)\s+(?:play|join)\b/,
