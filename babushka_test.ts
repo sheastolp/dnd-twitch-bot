@@ -40,7 +40,7 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
   return Response.json({ data: [] });
 }) as typeof fetch;
 
-const { babushkaStats, buildMessages, cannedReply, deNyet, echoOf, fallbackLines, isRepeatReply, messageKind, maybeReplyToMention, openerOf, resetBabushka } = await import("./babushka.ts");
+const { babushkaStats, buildMessages, cannedReply, deNyet, echoOf, plainWords, fallbackLines, isRepeatReply, messageKind, maybeReplyToMention, openerOf, resetBabushka } = await import("./babushka.ts");
 const { clearChatLines, noteChatLine, recentChatLines } = await import("./chat_context.ts");
 const { setAiEnabled, setAiOverride } = await import("./openai.ts");
 const { ensureTables } = await import("./db_schema.ts");
@@ -151,10 +151,10 @@ Deno.test({
     assertEquals(babushkaStats.retried, 1);
 
     // Parroting what she just said counts too.
-    reset("Mimic? Is chest with teeth. Like my mother-in-law's purse.", "Nu, you ask twice? Same chest, same teeth, malchik.");
+    reset("Mimic? Is chest with teeth. Like my mother-in-law's purse.", "So, you ask twice? Same chest, same teeth, malchik.");
     await maybeReplyToMention("@GuildScribeBot mimic again?", "bob", "Bob", CH, false);
     assertEquals(aiAsked.length, 2);
-    assertEquals(sent, ["@Bob Nu, you ask twice? Same chest, same teeth, malchik."]);
+    assertEquals(sent, ["@Bob So, you ask twice? Same chest, same teeth, malchik."]);
   },
 });
 
@@ -251,4 +251,24 @@ Deno.test("canned lines fit the message, echo the viewer's words and don't repea
   assert(quoting >= 6, `only ${quoting} quoted the question`);
   // Nothing to echo: no empty quotes.
   for (let i = 0; i < 10; i++) assert(!cannedReply("ch-y", "🎉🎉🎉 ?").includes(`""`));
+});
+
+Deno.test("she says no and pancakes, never nu or bliny, whole words only", () => {
+  assertEquals(plainWords("Nu, malchik, eat bliny. NU! BLINY! nu? Blini too."), "No, malchik, eat pancakes. NO! PANCAKES! no? Pancakes too.");
+  assertEquals(plainWords("Nuts, nuance, menu, gnu, Blinyard and nu-metal stay."), "Nuts, nuance, menu, gnu, Blinyard and no-metal stay.");
+  for (const line of fallbackLines()) assert(!/(?<![\p{L}'])(?:nu|bliny|blini|nyet)(?![\p{L}'])/iu.test(line), line);
+});
+
+Deno.test({
+  name: "an AI reply with nu and bliny goes out with no and pancakes",
+  ...opts,
+  fn: async () => {
+    resetBabushka();
+    clearChatLines();
+    reset("Nu, malchik, you want bliny? First wash hands.");
+    await maybeReplyToMention("@GuildScribeBot can I have a snack?", "bob", "Bob", CH, false);
+    assertEquals(sent, ["@Bob No, malchik, you want pancakes? First wash hands."]);
+    const system = String(aiAsked[0].messages[0].content);
+    assert(!/\(da, nu|bliny\)/.test(system), system);
+  },
 });

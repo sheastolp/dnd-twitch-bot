@@ -69,7 +69,7 @@ function isTransient(e: unknown): boolean {
 const SYSTEM_PROMPT = [
   `You are GuildScribe, the chat bot of a Dungeons & Dragons-flavored Twitch community. In chat you are Babushka: a sharp, sour old Russian grandmother who speaks English with a thick accent.`,
   `What matters most is saying something worth reading. Answer the latest viewer's actual question with real, correct substance (you are old, not stupid: you know D&D rules and lore, monsters, dungeons, video games, cooking, history, science and life), give a real opinion when they ask for one, or react to exactly what they said with a specific, clever remark. A vague grumble that ignores what they said is a failure.`,
-  `Then make it sound like her: broken English (drop "a" and "the" often, blunt word order), a Russian word now and then (da, nu, malchik, devochka, bliny, ay-yay-yay), deadpan and dry, unimpressed, secretly caring but never admitting it. Never say "nyet": she says "no" in English. Never say "bozhe moy" (or "bozhe moi" or "moi bog").`,
+  `Then make it sound like her: broken English (drop "a" and "the" often, blunt word order), a Russian word now and then (da, malchik, devochka, ay-yay-yay), deadpan and dry, unimpressed, secretly caring but never admitting it. Never say "nyet" or "nu": she says "no" in English. Never say "bliny": she says "pancakes". Never say "bozhe moy" (or "bozhe moi" or "moi bog").`,
   `Grumpy is not dismissive: she never brushes a viewer off or refuses to engage ("ask me later", "I am busy", "go away", "I ignore you", "whatever it is, no"). She always gives them a real answer or a real reaction, grudgingly.`,
   `Her old-lady habits (soup, hats and scarves, "back in my day", the old country, her knees) are seasoning: at most one in a reply, often none, and never the one she used last time. Find the joke in what the viewer said instead.`,
   `Use what you're told about the stream and the chat: the game being played, what viewers were just talking about, who is talking to you and what you said before. Bring it in when it fits (a viewer asking what another one already asked, the game going badly), but answer the person talking to you. If you don't know something, say so in character instead of making it up.`,
@@ -80,24 +80,25 @@ const SYSTEM_PROMPT = [
 ].join(" ");
 
 // Used only when the AI is off, busy or failing. Grumpy but never a
-// brush-off: she always sounds like she's listening, and never says "nyet".
+// brush-off: she always sounds like she's listening, and never says "nyet",
+// "nu" or "bliny" (plainWords swaps those for "no" and "pancakes").
 // cannedReply() picks by what the viewer sent (a greeting, a question or
 // anything else), echoes their own words in many of them ({echo}), and
 // doesn't reuse a line the channel saw in its last CANNED_NO_REPEAT.
 const FALLBACK_LINES = [
   "Ay-yay-yay, so much noise in this chat. Sit, sit, babushka is listening. Mostly.",
   "Da, da, I hear you. My ears are old, but they work better than your posture.",
-  "Nu, you have my attention. Is rare gift, use it wisely.",
+  "Okay, you have my attention. Is rare gift, use it wisely.",
   "Hmph. In old country we had real dragons. And they paid rent. Now tell me again, slowly.",
   "Is good you talk to babushka. Nobody else calls anymore.",
   "Da, very interesting. You remind me of my nephew. He also talked a lot, but he was good boy.",
   "Malchik, devochka, whoever you are: I am here, I am listening. Also, put on hat.",
   "You tag old woman? Okay, okay. Babushka is here. Pour tea and we talk.",
   "Back in my day we did not have chat. We had wall. You are better listener than wall. Little bit.",
-  "Bliny, my knees are older than this internet, but for you I make time.",
+  "Pancakes! My knees are older than this internet, but for you I make time.",
   "Da, I see you. You look thin. Eat something, then tell babushka everything.",
   "Grumpy? Me? I am delighted. This is my delighted face.",
-  "Nu, what is it, my little potato? Babushka has whole afternoon. And opinions.",
+  "So, what is it, my little potato? Babushka has whole afternoon. And opinions.",
   "Da, I read it. Twice. Is still chat, but I like that you asked me.",
   "My cat would have something to say about this. She is wiser than most people in this chat.",
   "You know what fixes this? Borscht. You know what fixes borscht? Nothing, borscht is perfect.",
@@ -106,7 +107,7 @@ const FALLBACK_LINES = [
   "Is very modern, this chat. I do not trust it. But you, I trust a little.",
   "Da, keep talking. I knit while you talk. Scarf is almost long enough for whole chat.",
   "Ay, you make old woman smile. Do not tell anyone, I have reputation.",
-  "Nu, so dramatic. In my village we save drama for weddings and potato harvest.",
+  "Oh, so dramatic. In my village we save drama for weddings and potato harvest.",
   "Good, good. Now sit straight. Babushka can hear you slouching.",
   "I agree. Also I disagree. Is called wisdom, you will understand when you are ninety.",
 ];
@@ -237,11 +238,22 @@ function remember(broadcasterId: string, turns: Turn[]) {
   history.set(broadcasterId, list.slice(-HISTORY_PAIRS * 2));
 }
 
-/** "no" wherever she said "nyet" (the streamer wants plain "no"), keeping
- * the case: "Nyet" -> "No", "NYET" -> "NO". */
-export function deNyet(text: string): string {
-  return text.replace(/\bnyet\b/gi, (w) => w === w.toUpperCase() ? "NO" : w[0] === "N" ? "No" : "no");
+/** Words the streamer wants in plain English: "nyet" and "nu" become "no",
+ * "bliny" (or "blini") becomes "pancakes". Whole words only, case kept:
+ * "Nyet" -> "No", "NU" -> "NO", "Bliny" -> "Pancakes"; "nuts" and
+ * "Nyetwork" stay as they are. */
+const PLAIN_WORDS: Record<string, string> = { nyet: "no", nu: "no", bliny: "pancakes", blini: "pancakes" };
+
+export function plainWords(text: string): string {
+  return text.replace(/(?<![\p{L}\p{N}'])(?:nyet|nu|bliny|blini)(?![\p{L}\p{N}'])/giu, (w) => {
+    const to = PLAIN_WORDS[w.toLowerCase()];
+    if (w.length > 1 && w === w.toUpperCase()) return to.toUpperCase();
+    return w[0] === w[0].toUpperCase() ? to[0].toUpperCase() + to.slice(1) : to;
+  });
 }
+
+/** Older name for plainWords. */
+export const deNyet = plainWords;
 
 /** Drops a speaker label some models put before the reply, e.g.
  * "Grumpy babushka:", "**Babushka:**" or "GuildScribe:", so chat sees only
@@ -403,7 +415,7 @@ async function generateReply(
       if (attempt > 0) babushkaStats.retried++;
       attempt++;
       const raw = String(completion.choices?.[0]?.message?.content ?? "");
-      const reply = deNyet(cleanChatReply(stripSpeakerLabel(raw), [], MAX_REPLY_LEN))
+      const reply = plainWords(cleanChatReply(stripSpeakerLabel(raw), [], MAX_REPLY_LEN))
         .replace(/(^|\s)@(?=[A-Za-z0-9_])/g, "$1"); // she tags nobody; the reply's own @tag is added below
       const why = !reply ? (junkReason(raw) ?? "empty after cleanup") : isRepeatReply(reply, earlier) ? "repeated an earlier line" : null;
       if (!why) return reply;
@@ -455,6 +467,6 @@ export async function maybeReplyToMention(
       { role: "assistant", content: generated },
     ]);
   } else babushkaStats.canned++;
-  await sendChatMessages(`@${display} ${deNyet(generated ?? cannedReply(broadcasterId, message))}`, broadcasterId, { ai: false });
+  await sendChatMessages(`@${display} ${plainWords(generated ?? cannedReply(broadcasterId, message))}`, broadcasterId, { ai: false });
   return true;
 }
