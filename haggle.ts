@@ -159,6 +159,8 @@ export interface HaggleResult {
   /** On a refusal, the price the peddler countered with, in copper — what the
    * viewer could offer next time to buy it. Null if he just said no. */
   counterCopper: number | null;
+  /** Which of the viewer's attempts on this listing this was (1-based). */
+  attempt: number;
 }
 
 /** Splits the model's machine-read "DEAL <copper>:" / "NO DEAL:" prefix off
@@ -360,7 +362,7 @@ export async function generateHaggleReply(
     if (reply) {
       const agreedCopper = verdict.deal && listedCopper !== null ? settlePrice(verdict, listedCopper, offerCopper) : null;
       const counterCopper = listedCopper !== null ? counterPrice(verdict, listedCopper, offerCopper) : null;
-      return { ok: true, reply, merchantName: listing.merchantName, itemDesc: listing.itemDesc, deal: verdict.deal, listedCopper, offerCopper, agreedCopper, counterCopper };
+      return { ok: true, reply, merchantName: listing.merchantName, itemDesc: listing.itemDesc, deal: verdict.deal, listedCopper, offerCopper, agreedCopper, counterCopper, attempt };
     }
     // Empty or garbled (a wall of "/" from the AI Pool once): the built-in
     // rules below answer instead, and the monitor shows what came back.
@@ -397,7 +399,39 @@ export async function generateHaggleReply(
     offerCopper,
     agreedCopper,
     counterCopper: counterPrice(verdict, listedCopper, offerCopper),
+    attempt,
   };
+}
+
+/** How many haggle attempts a viewer has left after their `attempt`-th one. */
+export function attemptsLeft(attempt: number): number {
+  return Math.max(0, HAGGLES_PER_LISTING - attempt);
+}
+
+/** The refusal note for a haggle the peddler turned down: the offer the viewer
+ * made (or that they named none) and, with gold on, the counter they could
+ * offer next. Written in code, not by the AI, so it's always there. */
+export function refusalNote(offerCopper: number | null, counterCopper: number | null, useCoin: boolean): string {
+  const offered = offerCopper !== null ? `No sale at your offer of ${formatCoins(offerCopper)}` : "No sale, you didn't name a price";
+  const counter = useCoin && counterCopper !== null ? ` Offer ${formatCoins(counterCopper)} with !haggle if you want it.` : "";
+  return ` 🚫 ${offered}.${counter}`;
+}
+
+/** The chat line for a haggle: who haggled, the peddler's words, the sale or
+ * refusal note, and how many attempts the haggler has left. The name and the
+ * count are added here rather than by the AI, so they always show. */
+export function haggleChatLine(
+  display: string,
+  merchantName: string,
+  reply: string,
+  note: string,
+  attempt: number,
+): string {
+  const left = attemptsLeft(attempt);
+  const tries = left > 0
+    ? ` (${left} haggle attempt${left === 1 ? "" : "s"} left)`
+    : " (that was your last haggle attempt on this one)";
+  return `🛒 @${display} haggles. ${merchantName}: ${reply}${note}${tries}`;
 }
 
 /** Handles !stall — shows the item currently on the peddler's stall and how
@@ -540,11 +574,11 @@ export async function handleHaggleCommand(
       const have = (await getBalance(broadcasterId, chatter))?.balance ?? 0;
       note = ` 💸 But the price is ${formatCoins(price)} and you only carry ${formatCoins(have)} — no sale.`;
     }
-  } else if (useCoin && !result.deal && result.counterCopper !== null) {
-    note = ` 🚫 No sale — offer ${formatCoins(result.counterCopper)} with !haggle if you want it.`;
+  } else if (!result.deal) {
+    note = refusalNote(result.offerCopper, result.counterCopper, useCoin);
   }
   // The peddler's own (AI or rule-book) words: not worded again (ai_voice.ts).
-  await sendChatMessages(`🛒 ${result.merchantName}: ${result.reply}${note}`, broadcasterId, { ai: false });
+  await sendChatMessages(haggleChatLine(display, result.merchantName, result.reply, note, result.attempt), broadcasterId, { ai: false });
   return true;
 }
 
