@@ -698,6 +698,45 @@ export async function fetchAdSchedule(userAccessToken: string, broadcasterId: st
   };
 }
 
+export interface AdSnoozeResult {
+  /** HTTP status from Twitch: 200 snoozed, 400 not live / no ad scheduled,
+   * 401 token missing channel:manage:ads, 429 no snoozes left or another
+   * ad/snooze request in progress. 0 when Twitch couldn't be reached. */
+  status: number;
+  snoozeCount: number;
+  snoozeRefreshAt: string;
+  nextAdAt: string;
+}
+
+/** Twitch's Snooze Next Ad: pushes the next automatic mid-roll back 5
+ * minutes. Needs the broadcaster's own token with channel:manage:ads.
+ * Never throws; check `status`. */
+export async function snoozeNextAd(userAccessToken: string, broadcasterId: string): Promise<AdSnoozeResult> {
+  try {
+    const res = await fetch(
+      `https://api.twitch.tv/helix/channels/ads/schedule/snooze?broadcaster_id=${encodeURIComponent(broadcasterId)}`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${userAccessToken}`,
+          "Client-Id": env("TWITCH_CLIENT_ID"),
+        },
+        signal: AbortSignal.timeout(10_000),
+      },
+    );
+    let row: any = null;
+    try { row = (await res.json())?.data?.[0] ?? null; } catch (_) { /* no body */ }
+    return {
+      status: res.status,
+      snoozeCount: Number(row?.snooze_count ?? 0),
+      snoozeRefreshAt: String(row?.snooze_refresh_at ?? ""),
+      nextAdAt: String(row?.next_ad_at ?? ""),
+    };
+  } catch (_e) {
+    return { status: 0, snoozeCount: 0, snoozeRefreshAt: "", nextAdAt: "" };
+  }
+}
+
 // deno-lint-ignore no-explicit-any
 async function createEventSubSubscription(
   type: string,

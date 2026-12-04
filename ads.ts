@@ -14,19 +14,36 @@ import {
   recordManualAdTrigger,
   saveBroadcasterAdToken,
 } from "./ads_db.ts";
-import { fetchAdSchedule, refreshUserToken, sendChatMessage } from "./twitch.ts";
+import { getBroadcaster, getCustomCommand } from "./db.ts";
+import { type AdSchedule, type AdSnoozeResult, fetchAdSchedule, refreshUserToken, sendChatMessage, snoozeNextAd } from "./twitch.ts";
 
 const AD_REMINDER_MINUTES = Math.max(1, Number(Deno.env.get("AD_REMINDER_MINUTES") ?? "20"));
 
+/** Scope for !snooze (Snooze Next Ad). Optional on /connect: channels
+ * without it just get a reconnect hint when someone types !snooze. */
+export const ADS_MANAGE_SCOPE = "channel:manage:ads";
+
+/** Twitch documents last_ad_at/next_ad_at as RFC3339 but sends Unix
+ * seconds (and Snooze Next Ad always does); accepts both. 0 when empty or
+ * unparseable. */
+export function parseTwitchTime(value: string): number {
+  if (!value) return 0;
+  if (/^\d+$/.test(value)) {
+    const n = Number(value);
+    return n < 1e12 ? n * 1000 : n;
+  }
+  return Date.parse(value) || 0;
+}
+
 function minutesSince(msOrIso: number | string): number | null {
-  const ts = typeof msOrIso === "number" ? msOrIso : Date.parse(msOrIso);
+  const ts = typeof msOrIso === "number" ? msOrIso : parseTwitchTime(msOrIso);
   if (!Number.isFinite(ts) || ts <= 0) return null;
   return Math.max(0, Math.round((Date.now() - ts) / 60_000));
 }
 
 function minutesUntil(iso: string): number | null {
-  const ts = Date.parse(iso);
-  if (!Number.isFinite(ts)) return null;
+  const ts = parseTwitchTime(iso);
+  if (!ts) return null;
   return Math.round((ts - Date.now()) / 60_000);
 }
 
@@ -148,5 +165,120 @@ export async function handleAdCommand(
   }
 
   await sendChatMessage(`@${display} 📺 Ad status: ${bits.join(" | ")}.`, broadcasterId);
+  return true;
+}
+
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+/** "in ~N min" (or "now") for a Twitch time; null when there isn't one. */
+function inMinutes(value: string, now: number): string | null {
+  const at = parseTwitchTime(value);
+  if (!at) return null;
+  const min = Math.round((at - now) / 60_000);
+  return min <= 0 ? "now" : `in ~${min} min`;
+}
+
+/** The chat line for a Snooze Next Ad result. `schedule` is a fresh Get Ad
+ * Schedule read, used on a 429 to tell "no snoozes left" from "Twitch is
+ * busy". Pure, so it's tested on its own. */
+export function snoozeReply(
+  display: string,
+  result: AdSnoozeResult,
+  schedule: AdSchedule | null,
+  reconnect: string,
+  now = Date.now(),
+): string {
+  const who = `@${display} 📺`;
+  if (result.status === 200) {
+    const next = inMinutes(result.nextAdAt, now);
+    const bits = [`${who} Ad snoozed 5 min.`, next ? `Next ad ${next}.` : ""];
+    if (result.snoozeCount > 0) {
+      bits.push(`${plural(result.snoozeCount, "snooze")} left.`);
+    } else {
+      const refill = inMinutes(result.snoozeRefreshAt, now);
+      bits.push(`That was the last snooze${refill && refill !== "now" ? ` — another one comes ${refill}` : ""}.`);
+    }
+    return bits.filter(Boolean).join(" ");
+  }
+  if (result.status === 400) return `${who} No ad is scheduled right now, so there's nothing to snooze.`;
+  if (result.status === 401 || result.status === 403) return `${who} I can't snooze ads yet — ${reconnect}.`;
+  if (result.status === 429) {
+    if (schedule && schedule.snoozeCount === 0) {
+      const next = inMinutes(schedule.nextAdAt, now);
+      const refill = inMinutes(schedule.snoozeRefreshAt, now);
+      return [
+        `${who} No snoozes left.`,
+        next ? `Next ad ${next}.` : "",
+        refill && refill !== "now" ? `Another snooze comes ${refill}.` : "",
+      ].filter(Boolean).join(" ");
+    }
+    return `${who} Twitch is still busy with another ad or snooze — try !snooze again in a few seconds.`;
+  }
+  return `${who} Twitch didn't snooze the ad${result.status ? ` (error ${result.status})` : ""} — try again shortly.`;
+}
+
+export interface SnoozeDeps {
+  send: (text: string, broadcasterId: string) => Promise<unknown>;
+  hasCustomCommand: (broadcasterId: string, name: string) => Promise<boolean>;
+  isLive: (broadcasterId: string) => Promise<boolean>;
+  /** Broadcaster token that holds channel:manage:ads, or null. */
+  token: (broadcasterId: string) => Promise<string | null>;
+  snooze: (token: string, broadcasterId: string) => Promise<AdSnoozeResult>;
+  schedule: (token: string, broadcasterId: string) => Promise<AdSchedule | null>;
+}
+
+/** A valid broadcaster token, but only if it was granted channel:manage:ads. */
+export async function getAdManageToken(broadcasterId: string): Promise<string | null> {
+  const token = await getValidAdToken(broadcasterId);
+  if (!token) return null;
+  const row = await getBroadcasterAdToken(broadcasterId);
+  return String(row?.scope ?? "").split(/\s+/).includes(ADS_MANAGE_SCOPE) ? token : null;
+}
+
+const defaultSnoozeDeps: SnoozeDeps = {
+  send: (text, id) => sendChatMessage(text, id),
+  hasCustomCommand: async (id, name) => Boolean(await getCustomCommand(id, name)),
+  isLive: async (id) => Number((await getBroadcaster(id))?.is_live) === 1,
+  token: getAdManageToken,
+  snooze: snoozeNextAd,
+  schedule: async (token, id) => {
+    try {
+      return await fetchAdSchedule(token, id);
+    } catch (_e) {
+      return null;
+    }
+  },
+};
+
+/** !snooze — broadcaster/mods push Twitch's next scheduled ad back 5 min
+ * (Snooze Next Ad). Returns true if the message matched. A channel's own
+ * custom !snooze wins. */
+export async function handleSnoozeCommand(
+  chatMessage: string,
+  display: string,
+  broadcasterId: string,
+  isModerator: boolean,
+  baseUrl: string,
+  deps: SnoozeDeps = defaultSnoozeDeps,
+): Promise<boolean> {
+  if (!/^!snooze$/i.test(chatMessage.trim())) return false;
+  if (await deps.hasCustomCommand(broadcasterId, "snooze")) return false;
+  if (!isModerator) {
+    await deps.send(`@${display} only the broadcaster or a moderator can use !snooze.`, broadcasterId);
+    return true;
+  }
+  const reconnect = `the broadcaster needs to reconnect at ${baseUrl}/connect and approve the new permissions`;
+  if (!(await deps.isLive(broadcasterId))) {
+    await deps.send(`@${display} 📺 The stream isn't live, so there's no ad to snooze.`, broadcasterId);
+    return true;
+  }
+  const token = await deps.token(broadcasterId);
+  if (!token) {
+    await deps.send(`@${display} 📺 I can't snooze ads yet — ${reconnect}.`, broadcasterId);
+    return true;
+  }
+  const result = await deps.snooze(token, broadcasterId);
+  const schedule = result.status === 429 ? await deps.schedule(token, broadcasterId) : null;
+  await deps.send(snoozeReply(display, result, schedule, reconnect), broadcasterId);
   return true;
 }

@@ -32,7 +32,7 @@
 // moderator:manage:announcements; without it they fall back to plain chat.
 
 import { sqlite } from "./sqlite.ts";
-import { getValidAdToken } from "./ads.ts";
+import { getValidAdToken, parseTwitchTime } from "./ads.ts";
 import { getAdTracking, getBroadcasterAdToken } from "./ads_db.ts";
 import { getBroadcaster, isChannelBlocked, isChannelEnabled, isCommandGroupEnabled, recordMonitorEvent, saveExtraEventSubSubscription } from "./db.ts";
 import { type AdSchedule, createAdBreakEventSubscription, fetchAdSchedule, sendChatAnnouncement } from "./twitch.ts";
@@ -172,17 +172,6 @@ const MISSED_START_LINES = [
   "📺 Ads are running. A short rest for the party — the tale resumes shortly.",
 ];
 
-/** Twitch documents last_ad_at/next_ad_at as RFC3339 but has sent Unix
- * seconds before; accepts both. 0 when empty or unparseable. */
-function parseTwitchTime(value: string): number {
-  if (!value) return 0;
-  if (/^\d+$/.test(value)) {
-    const n = Number(value);
-    return n < 1e12 ? n * 1000 : n;
-  }
-  return Date.parse(value) || 0;
-}
-
 /** Logs a break Twitch reports but nothing on record has — returns true if
  * this call is the one that logged it. */
 async function backfillMissedBreak(broadcasterId: string, schedule: AdSchedule, subscribed: boolean, now: number): Promise<boolean> {
@@ -260,7 +249,7 @@ export async function maybeAdHeadsUp(broadcasterId: string, baseUrl?: string): P
     );
     if (Number((mark as any)?.rowsAffected ?? 1) === 0) return;
     const inMin = Math.max(1, Math.round(minutes));
-    const snooze = schedule.snoozeCount > 0 ? ` (Streamer: ${schedule.snoozeCount} snooze${schedule.snoozeCount === 1 ? "" : "s"} left if now's a bad moment.)` : "";
+    const snooze = schedule.snoozeCount > 0 ? ` (Streamer: ${schedule.snoozeCount} snooze${schedule.snoozeCount === 1 ? "" : "s"} left if now's a bad moment — !snooze pushes it back 5 min.)` : "";
     await sendChatAnnouncement(
       `📺 Heads up: a ${formatLength(schedule.durationSeconds)} ad break is due in ~${inMin} min.${snooze}`,
       broadcasterId,

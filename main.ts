@@ -11,7 +11,7 @@ import { handleMerchantCommand } from "./merchant.ts";
 import { handleHaggleCommand } from "./haggle.ts";
 import { handleAbilitiesCommand } from "./abilities_cmd.ts";
 import { ensureWildShapeTables, handleWildShapeCommand, purgeWildShapeData } from "./wildshape.ts";
-import { handleAdCommand } from "./ads.ts";
+import { handleAdCommand, handleSnoozeCommand } from "./ads.ts";
 import { disconnectAdToken, ensureAdTables, purgeAdData } from "./ads_db.ts";
 import { handleOracleCommand } from "./oracle.ts";
 import { handleAskMeCommand } from "./askme.ts";
@@ -948,6 +948,7 @@ async function handleNotification(body: any): Promise<Response | void> {
   if (
     await handleAdCommand(chatMessage, display, broadcasterId, isModerator, baseUrl)
   ) return new Response("OK");
+  if (await handleSnoozeCommand(chatMessage, display, broadcasterId, isModerator, baseUrl)) return new Response("OK");
   if (await handleOracleCommand(chatMessage, chatter, display, broadcasterId)) return new Response("OK");
   if (await handleAskMeCommand(chatMessage, chatter, display, broadcasterId, isModerator)) return new Response("OK");
   if (await handleSoundAlertCommand(chatMessage, chatter, display, broadcasterId, isModerator)) return new Response("OK");

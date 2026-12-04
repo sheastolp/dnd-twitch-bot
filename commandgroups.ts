@@ -150,7 +150,7 @@ export const COMMAND_GROUPS: Record<string, CommandGroup> = {
   maptokens: { section: "Battle maps", label: "Place & move characters (!map addchar/move/removechar)", commands: [], parent: "maps" },
   // Onboarding and support
   botcheck: { section: "Onboarding and support", label: "Bot viewer check (!botcheck)", commands: ["botcheck"] },
-  ads: { section: "Onboarding and support", label: "Ad-break tracking (!adcheck, !adslogged)", commands: ["adcheck", "adslogged"], parent: "misc" },
+  ads: { section: "Onboarding and support", label: "Ad-break tracking (!adcheck, !adslogged, !snooze)", commands: ["adcheck", "adslogged", "snooze"], parent: "misc" },
   adalerts: { section: "Onboarding and support", label: "Ad-break alerts (heads-up before ads, notice when they start)", commands: [] },
   // Automatic replies to Twitch events and plain chat. FEATURE_SECTION puts
   // them in the dashboard's "Bot & feature switches" square instead of a

@@ -15,6 +15,8 @@ export const CONNECT_SCOPES: Array<{ scope: string; feature: string; optional?: 
   { scope: "channel:bot", feature: "Chat replies" },
   { scope: "channel:read:subscriptions", feature: "Sub / resub / gift thank-yous" },
   { scope: "channel:read:ads", feature: "!adcheck and ad-break alerts" },
+  // Optional: only !snooze needs it, and asks for a reconnect when first used.
+  { scope: "channel:manage:ads", feature: "!snooze (push the next ad back 5 min)", optional: true },
   { scope: "channel:read:redemptions", feature: "Channel-point boons" },
   { scope: "moderator:manage:banned_users", feature: "Auto-ban and spam filters" },
   // Optional: without it the spam filters clear a message with a 1-second
