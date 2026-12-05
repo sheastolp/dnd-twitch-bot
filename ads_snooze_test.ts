@@ -69,3 +69,21 @@ Deno.test("!snooze: who may use it and when", async () => {
   await handleSnoozeCommand(" !snooze ", "Mod", "b1", true, "https://x", deps({}, sent));
   assertEquals(sent[0], "@Mod 📺 Ad snoozed 5 min. Next ad in ~9 min. 2 snoozes left.");
 });
+
+Deno.test("dashboard card asks for a reconnect only when !snooze isn't granted", async () => {
+  const { renderChannelStatusCard } = await import("./channel_status.ts");
+  const base = {
+    broadcasterId: "b1", name: "Tester", health: "ok" as const, connected: true, connectedAt: Date.now(),
+    disconnectedAt: null, disconnectReason: null, enabled: true, blocked: false, isLive: false, hasToken: true,
+    missingScopes: [] as Array<{ scope: string; feature: string }>, missingSubscriptions: [],
+  };
+  const granted = renderChannelStatusCard(base, "/connect");
+  assertEquals(granted.includes("!snooze"), false);
+  assertEquals(granted.includes("Reconnect channel"), false);
+  const missing = renderChannelStatusCard({ ...base, missingScopes: [{ scope: "channel:manage:ads", feature: "!snooze" }] }, "/connect");
+  assertEquals(missing.includes("Reconnect to turn on <code>!snooze</code>"), true);
+  assertEquals(missing.includes('href="/connect"'), true);
+  // Other optional permissions alone don't add the line.
+  const clipsOnly = renderChannelStatusCard({ ...base, missingScopes: [{ scope: "clips:edit", feature: "!clip" }] }, "/connect");
+  assertEquals(clipsOnly.includes("Reconnect channel"), false);
+});

@@ -190,6 +190,13 @@ function missingList(s: ChannelStatus): string {
   return items.length ? `<ul>${items.map((i) => `<li>${i}</li>`).join("")}</ul>` : "";
 }
 
+/** True when the channel's broadcaster token lacks channel:manage:ads, the
+ * optional grant !snooze needs. Optional scopes don't make the card
+ * "partial", so this adds its own reconnect line to a healthy card. */
+export function needsSnoozeGrant(s: ChannelStatus): boolean {
+  return s.hasToken && s.missingScopes.some((m) => m.scope === "channel:manage:ads");
+}
+
 /** The connection card at the top of the channel dashboard. */
 export function renderChannelStatusCard(s: ChannelStatus | null, connectUrl: string): string {
   if (!s) {
@@ -204,6 +211,8 @@ export function renderChannelStatusCard(s: ChannelStatus | null, connectUrl: str
     body = `<p>The bot stopped hearing this channel's chat on ${when(s.disconnectedAt)} because ${reasonText(s.disconnectReason)}. No commands will work until the broadcaster reconnects.</p>${reconnect}`;
   } else if (s.health === "partial") {
     body = `<p>Chat commands work, but these features are off until the broadcaster reconnects to grant newer permissions:</p>${missingList(s)}${reconnect}`;
+  } else if (needsSnoozeGrant(s)) {
+    body = `<p class="muted">Chat and every permission-based feature are working. Connected ${when(s.connectedAt)}${live}.</p><p class="snooze-grant"><strong>Reconnect to turn on <code>!snooze</code></strong> (lets you and your mods push the next ad back 5 minutes).</p>${reconnect}`;
   } else {
     body = `<p class="muted">Chat and every permission-based feature are working. Connected ${when(s.connectedAt)}${live}.</p>`;
   }
