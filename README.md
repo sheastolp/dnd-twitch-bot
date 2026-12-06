@@ -128,7 +128,7 @@ Chat: `!guide` or `!link` posts that same URL; `!commands` posts the channel's o
 | **narration.ts** / **dice.ts** / **flavor.ts** / **flavor_events.ts** | Duel narration lines, `!roll` dice expressions, fate/oracle/hug/shmash flavor, and sub/raid thank-yous + goodnight replies |
 | **commandgroups.ts** | Dashboard feature groups (`COMMAND_GROUPS`) and `groupForMessage` |
 | **db.ts** | SQLite schema + persistence |
-| **db_schema.ts** / **db_custom.ts** / **db_merchant.ts** / **db_maps.ts** | Schema + migrations, custom commands/triggers/variables/timed messages, merchant state, battle maps — all re-exported from `db.ts` |
+| **db_schema.ts** / **db_custom.ts** / **db_merchant.ts** / **db_maps.ts** / **db_transfer.ts** | Schema + migrations, custom commands/triggers/variables/timed messages, merchant state, battle maps, `!transferchar` (moving a character to a renamed viewer) — all re-exported from `db.ts` |
 | **characters.ts** | Generation, XP, leveling, `!newchar` wizard |
 | **bg3.ts** | `!bg3roll`, `!bg3companion`, `!bg3origin`, `!bg3loot`, `!bg3camp` — standalone Baldur's Gate 3 flavor generators (no DB); `!bg3` — random race/class + player-chosen BG3 point-buy scores, saved via db.ts |
 | **bg3data.ts** | Static Baldur's Gate 3 knowledgebase — companions, origins, classes, races, locations, factions, deities, villains, legendary items |
@@ -323,6 +323,7 @@ Every adventurer keeps exactly one active character and one saved backup per cha
 | `!savechar` / `!loadchar` / `!resetchar` | Backup / restore / reset |
 | `!importchar [number]` | Copy your character from another channel into this one. The list and confirm prompt are whispered so no other channel is named in chat; confirm with `!answer yes` |
 | `!resetchar @user` | Reset another player's character *(mod)* |
+| `!transferchar @old @new` | Move a character to a new username, for a viewer who renamed their Twitch account — backup, Wild Shape, Hunt & Hoard progress, map tokens and party places go with it (coin and watch time stay). Refuses if the new name already has a character *(mod)* |
 | `!shmash` / `!shmash @user` | Just-for-fun narrated smash using your character against a target's (or a random comedic target if none given) — no HP/game state touched |
 | `!watchtime` / `!watchtime @user` | How long a viewer has been around: a clock that runs while the viewer is in chat and the stream is live, lurkers included (needs the `watchtime_cron.ts` cron and the broadcaster to reconnect for `moderator:read:chatters`; without it, only time around chat messages counts — gaps over `WATCHTIME_SESSION_GAP_MINUTES`, default 15, aren't counted). Starts from deploy |
 | `!botcheck` / `!botcheck ignore <user>` / `!botcheck unignore <user>` | How many chatters right now look like follow/view-bots (count only in chat; mods see the full list on the dashboard's 🤖 Bot viewer check page). `ignore`/`unignore` are mod/broadcaster and keep real viewers off the list. Needs `moderator:read:chatters` (reconnect once). Nothing is banned automatically |

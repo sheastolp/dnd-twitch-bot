@@ -10,6 +10,7 @@ export * from "./db_schema.ts";
 export * from "./db_custom.ts";
 export * from "./db_merchant.ts";
 export * from "./db_maps.ts";
+export * from "./db_transfer.ts";
 
 export async function getPartyMonsterDuel(broadcasterId: string) {
   const res = await sqlite.execute(

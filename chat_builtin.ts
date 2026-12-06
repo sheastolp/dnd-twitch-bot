@@ -1,7 +1,7 @@
 // GuildScribe — the built-in chat commands handled directly rather than by a
 // feature module. Split out of main.ts to keep files a manageable size.
 
-import { getCustomCommand, getCharacter, saveCharacter, adjustHp, backupCharacter, loadBackup, resetCharacter, getConnections, getRecentLogs, checkGoodnightCooldown, saveCreationSession, isCommandGroupEnabled, listCustomTriggers } from "./db.ts";
+import { getCustomCommand, getCharacter, saveCharacter, adjustHp, backupCharacter, loadBackup, resetCharacter, transferCharacter, getConnections, getRecentLogs, checkGoodnightCooldown, saveCreationSession, isCommandGroupEnabled, listCustomTriggers } from "./db.ts";
 import { recordDiceRollEvent, getDiceLeaderboard, getDiceStatsForUser, isChronicleEnabled } from "./social_db.ts";
 import { maybeChronicleQuote } from "./chronicle.ts";
 import { isNpcChatterActive, maybeNpcChatter } from "./npcs.ts";
@@ -589,6 +589,30 @@ export async function handleBuiltinChatCommand(ctx: {
       await resetCharacter(chatter, broadcasterId);
       await sendChatMessage(
         `@${display} character reset — use !createchar to roll a new one`,
+        broadcasterId,
+      );
+    }
+  } else if (/^!transferchar\b/i.test(chatMessage)) {
+    // Mod+: move a character from one username to another (a viewer renamed
+    // their Twitch account and keeps their hero).
+    const m = chatMessage.match(/^!transferchar\s+@?(\S+)\s+(?:to\s+)?@?(\S+)\s*$/i);
+    const clean = (s: string) => s.toLowerCase().replace(/[,:]+$/, "");
+    if (!isModerator) {
+      await sendChatMessage(`@${display} only the broadcaster or a moderator can transfer a character.`, broadcasterId);
+    } else if (!m) {
+      await sendChatMessage(`@${display} use !transferchar @oldname @newname — moves the old name's character to the new name.`, broadcasterId);
+    } else {
+      const from = clean(m[1]);
+      const to = clean(m[2]);
+      const result = from === to ? "same" : await transferCharacter(from, to, broadcasterId);
+      await sendChatMessage(
+        result === "ok"
+          ? `@${display} moved @${from}'s character to @${to} — ${baseUrl}/?user=${to}&channel=${broadcasterId}`
+          : result === "same"
+            ? `@${display} those are the same name — give the old name and then the new one.`
+            : result === "no_character"
+              ? `@${display} @${from} has no character to transfer.`
+              : `@${display} @${to} already has a character — use !resetchar @${to} first if it should be replaced.`,
         broadcasterId,
       );
     }

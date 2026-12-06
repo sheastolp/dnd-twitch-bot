@@ -71,7 +71,7 @@ export const COMMAND_GROUPS: Record<string, CommandGroup> = {
   // Adventurer's parchment
   charfun: { section: "Adventurer's parchment", label: "For fun (!shmash)", commands: ["shmash"] },
   charprogress: { section: "Adventurer's parchment", label: "Manage progress (!levelup, !hp)", commands: ["levelup", "hp"], parent: "character" },
-  charsaves: { section: "Adventurer's parchment", label: "Save and restore (!savechar, !loadchar, !resetchar)", commands: ["savechar", "loadchar", "resetchar"], parent: "character" },
+  charsaves: { section: "Adventurer's parchment", label: "Save and restore (!savechar, !loadchar, !resetchar, !transferchar)", commands: ["savechar", "loadchar", "resetchar", "transferchar"], parent: "character" },
   charimport: { section: "Adventurer's parchment", label: "Import from another channel (!importchar)", commands: ["importchar"], parent: "character" },
   charcreate: { section: "Adventurer's parchment", label: "Create and view (!newchar, !createchar, !char, !abilities, !wildshape, !roster)", commands: ["newchar", "createchar", "char", "abilities", "wildshape", "roster"], parent: "character" },
   streamstats: { section: "Adventurer's parchment", label: "Stream stats (!watchtime, !followage, !nick)", commands: ["watchtime", "followage", "nick"], parent: "misc" },
