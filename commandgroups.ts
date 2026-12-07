@@ -96,6 +96,7 @@ export const COMMAND_GROUPS: Record<string, CommandGroup> = {
   wowmonsters: { section: "World of Warcraft", label: "Azeroth bestiary: Classic and Forever monsters and dungeon bosses to hunt (!azeroth)", commands: ["azeroth"], defaultOn: true },
   wowfactionwar: { section: "World of Warcraft", label: "Faction wars: Alliance vs Horde battles, D&D heroes as sellswords (!factionwar)", commands: ["factionwar"], defaultOn: true },
   wowchar: { section: "World of Warcraft", label: "Make a WoW Classic/Forever hero who plays the game (!wowchar)", commands: ["wowchar"], parent: "character" },
+  wowtrophies: { section: "World of Warcraft", label: "WoW trophies: view the items your kills drop and hold them in your hands for stats (!trophies, !equip)", commands: ["trophies", "trophy", "equip", "unequip"], parent: "wowchar" },
   wowforever: { section: "World of Warcraft", label: "WoW Forever launch countdown (!wow:forever)", commands: ["wow:forever", "wowforever"], defaultOn: true },
   // Guild archives
   rules: { section: "Guild archives", label: "Spells, classes & rules (!rules, !spell, !class, !feat, !monster)", commands: ["rules", "rule", "spell", "class", "feat", "monster"], parent: "archives" },

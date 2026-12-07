@@ -78,6 +78,7 @@ import { groupForMessage } from "./commandgroups.ts";
 import { page } from "./pages.ts";
 import { handleBg3Command } from "./bg3.ts";
 import { handleWowCharCommand } from "./wow_chars.ts";
+import { ensureWowTrophyTables, handleWowTrophyCommand, purgeWowTrophyData } from "./wow_trophies.ts";
 import { ensureFactionWarTables, handleFactionWarCommand, maybeResolveFactionWarSafe, purgeFactionWarData } from "./wow_factionwar.ts";
 import { handleWebRoute } from "./web_routes.ts";
 import { handleBuiltinChatCommand } from "./chat_builtin.ts";
@@ -210,6 +211,7 @@ const SCHEMA_FUNCTIONS: Array<() => Promise<unknown>> = [
   ensureModLogTables,
   ensureMotdTables,
   ensureFirstChatterTables,
+  ensureWowTrophyTables,
 ];
 
 async function schemaFingerprint(): Promise<string> {
@@ -662,6 +664,7 @@ async function handleNotification(body: any): Promise<Response | void> {
     await purgeNowPlayingData(broadcasterId); // Spotify tokens go with the bot, purge or not
     if (purge) {
       await purgeChannelData(broadcasterId);
+      await purgeWowTrophyData(broadcasterId);
       await purgeAdData(broadcasterId);
       await purgeAutoBanData(broadcasterId);
       await purgeAutoModData(broadcasterId);
@@ -883,6 +886,7 @@ async function handleNotification(body: any): Promise<Response | void> {
   if (await handleCreationCommand(chatter, display, broadcasterId, chatMessage)) return new Response("OK");
   if (await handleBg3Command(chatter, display, broadcasterId, chatMessage, baseUrl)) return new Response("OK");
   if (await handleWowCharCommand(chatter, display, broadcasterId, chatMessage, baseUrl)) return new Response("OK");
+  if (await handleWowTrophyCommand(chatMessage, chatter, display, broadcasterId, baseUrl)) return new Response("OK");
   if (await handleFactionWarCommand(chatMessage, chatter, display, broadcasterId, isModerator)) return new Response("OK");
   if (await handleInitiativeCommand(chatMessage, broadcasterId, display, isModerator, chatter)) return new Response("OK");
   if (await handlePartyCommand(chatMessage, chatter, display, broadcasterId, isModerator)) return new Response("OK");

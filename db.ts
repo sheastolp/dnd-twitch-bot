@@ -184,6 +184,8 @@ export async function resetCharacter(username: string, broadcasterId: string) {
   await sqlite.execute("DELETE FROM channel_characters WHERE broadcaster_id = ? AND username = ?", [broadcasterId, username]);
   await sqlite.execute("DELETE FROM characters WHERE broadcaster_id = ? AND username = ?", [broadcasterId, username]);
   await sqlite.execute("DELETE FROM character_backups WHERE broadcaster_id = ? AND username = ?", [broadcasterId, username]);
+  // A WoW hero's trophies (wow_trophies.ts) go with it; the table may not exist yet.
+  await sqlite.execute("DELETE FROM wow_trophies WHERE broadcaster_id = ? AND username = ?", [broadcasterId, username]).catch(() => {});
 }
 
 /** The viewer's characters in other connected, unblocked channels, highest

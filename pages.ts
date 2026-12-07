@@ -1,6 +1,8 @@
 // HTML page rendering for the web UI
 
 import type { Character } from "./types.ts";
+import { heldOn, statsText, type Trophy } from "./wow_trophies.ts";
+import { QUALITY_ICON } from "./wow_loot.ts";
 import { abilityNames } from "./data.ts";
 import { modifier, formatRaceName, heroTitle, heroClass, escapeHtml } from "./utils.ts";
 import type { MapRow, MapToken, PartyRosterEntry } from "./db.ts";
@@ -11,7 +13,18 @@ import { LEDGER_CSS, scrollDoc } from "./scroll_theme.ts";
 
 export { page } from "./page_shell.ts";
 
-export function renderCharacterPage(c: Character) {
+/** A WoW hero's trophies on the sheet page: what's held, then the rest. */
+function trophySection(c: Character, trophies: Trophy[]): string {
+  if (!trophies.length) return "";
+  const held = new Map(heldOn(c).map((h) => [h.id, h.hands.length === 2 ? "Both hands" : h.hands[0] === "main" ? "Main hand" : "Off hand"]));
+  const rows = trophies.map((t) => {
+    const hand = held.get(t.id);
+    return `<li${hand ? ' class="held"' : ""}><span class="q q-${t.quality.toLowerCase()}">${QUALITY_ICON[t.quality]} [${escapeHtml(t.item)}]</span> <span class="muted">#${t.id} · ${t.quality}${t.twoHand ? " · two-handed" : ""} · ${escapeHtml(statsText(t))}</span>${hand ? ` <b>✋ ${hand}</b>` : ""}</li>`;
+  }).join("");
+  return `<h2>Trophies</h2><ul class="trophies">${rows}</ul><p class="muted">Hold one with <code>!equip &lt;#&gt; [main|off]</code>, put it away with <code>!unequip</code>. A held trophy's stats are already in the scores above.</p>`;
+}
+
+export function renderCharacterPage(c: Character, trophies: Trophy[] = []) {
   const abilities = abilityNames
     .map((a) => {
       const m = modifier(c.scores[a]);
@@ -26,10 +39,11 @@ export function renderCharacterPage(c: Character) {
 <h2>Ability scores</h2><div class="abilities">${abilities}</div>
 <h2>Traits</h2><p>${c.traits.length ? c.traits.map(escapeHtml).join(" · ") : `<span class="muted">None recorded.</span>`}</p>
 ${c.items?.length ? `<h2>Gear</h2><p>${c.items.map(escapeHtml).join(" · ")}</p>` : ""}
+${trophySection(c, trophies)}
 <p class="colophon muted">Kept by GuildScribe · <a href="/guide">Guild Codex</a></p>`,
     {
       width: 680,
-      css: `${LEDGER_CSS}.intro{font-style:italic;font-size:1.15rem;margin-top:0}.abilities{display:grid;grid-template-columns:repeat(6,1fr);gap:10px}@media(max-width:560px){.abilities{grid-template-columns:repeat(3,1fr);row-gap:20px}}.ability{display:flex;flex-direction:column;align-items:center;background:linear-gradient(180deg,#e4dcc2,#dccfaa);border:1px solid var(--edge);border-radius:8px;padding:10px 6px 0;box-shadow:0 3px 8px #6b441826}.ab-name{font:700 .72rem var(--display);letter-spacing:.12em;text-transform:uppercase;color:var(--ink-3)}.ab-mod{font:700 1.7rem var(--display);color:var(--seal-dk);line-height:1.3}.ab-score{margin:4px 0 -12px;min-width:38px;text-align:center;background:var(--parch);border:1px solid var(--edge);border-radius:999px;font-weight:600;font-size:.9rem;color:var(--ink)}.abilities{margin-bottom:22px}`,
+      css: `${LEDGER_CSS}.intro{font-style:italic;font-size:1.15rem;margin-top:0}.abilities{display:grid;grid-template-columns:repeat(6,1fr);gap:10px}@media(max-width:560px){.abilities{grid-template-columns:repeat(3,1fr);row-gap:20px}}.ability{display:flex;flex-direction:column;align-items:center;background:linear-gradient(180deg,#e4dcc2,#dccfaa);border:1px solid var(--edge);border-radius:8px;padding:10px 6px 0;box-shadow:0 3px 8px #6b441826}.ab-name{font:700 .72rem var(--display);letter-spacing:.12em;text-transform:uppercase;color:var(--ink-3)}.ab-mod{font:700 1.7rem var(--display);color:var(--seal-dk);line-height:1.3}.ab-score{margin:4px 0 -12px;min-width:38px;text-align:center;background:var(--parch);border:1px solid var(--edge);border-radius:999px;font-weight:600;font-size:.9rem;color:var(--ink)}.abilities{margin-bottom:22px}.trophies{list-style:none;padding:0}.trophies li{padding:4px 0;border-bottom:1px dotted var(--edge)}.trophies li.held{font-weight:600}.q{font-weight:700}.q-common{color:#5a5248}.q-uncommon{color:#1e7d22}.q-rare{color:#0b5fb3}.q-epic{color:#7b2fb8}.q-legendary{color:#c46200}`,
     },
   );
 }

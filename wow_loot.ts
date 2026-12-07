@@ -9,9 +9,10 @@
 //
 // The drop table follows what fell: wildlife and ordinary monsters mostly drop
 // gray and white, dungeon bosses and named rares green and blue, raid and
-// world bosses (wow_monsters.ts) blue and purple. Items are trophies for chat:
-// nothing goes on the sheet and nothing changes a fight; only gray junk turns
-// into coin (and only while coin can be earned, like every drop — loot.ts).
+// world bosses (wow_monsters.ts) blue and purple. Every drop but gray junk is
+// kept as the hero's trophy (wow_trophies.ts: !trophies, !equip — a held green
+// or better adds its stats to the sheet); gray junk turns into coin (only
+// while coin can be earned, like every drop — loot.ts).
 // Autohunts drop one per bout won (awardWowDrop; the report names the best,
 // bestDropIn). D&D heroes get their usual loot only. A party hunt's one drop, and a raid's
 // two, go by a Need roll among the WoW heroes who were there.
@@ -21,6 +22,7 @@ import { xpForMonsterCr } from "./characters.ts";
 import { adjustBalance, canEarnGold } from "./points_db.ts";
 import { formatCoins } from "./coins.ts";
 import { azerothInfo } from "./wow_monsters.ts";
+import { keepTrophy } from "./wow_trophies.ts";
 
 export type Quality = "Poor" | "Common" | "Uncommon" | "Rare" | "Epic" | "Legendary";
 export const QUALITY_ICON: Record<Quality, string> = {
@@ -128,6 +130,17 @@ async function vendor(broadcasterId: string, user: string, d: WowDrop): Promise<
 
 const sold = (copper: number) => (copper ? `, vendored +${formatCoins(copper)}` : "");
 
+/** Keeps the drop as `user`'s trophy; its "#12" tag, or "" (junk, or the
+ * store failed — a drop never breaks a fight). */
+async function keep(broadcasterId: string, user: string, d: WowDrop): Promise<string> {
+  try {
+    const id = await keepTrophy(broadcasterId, user, d);
+    return id ? ` #${id}` : "";
+  } catch {
+    return "";
+  }
+}
+
 /** Rolls one drop for `user` (a WoW hero — the caller checks) and vendors it
  * if it's junk. Autohunts use this per bout. */
 export async function awardWowDrop(
@@ -136,9 +149,9 @@ export async function awardWowDrop(
   monsterName: string,
   cr: string,
   crValue = 0,
-): Promise<{ drop: WowDrop; copper: number }> {
+): Promise<{ drop: WowDrop; copper: number; tag: string }> {
   const drop = rollWowDrop(monsterName, cr, crValue);
-  return { drop, copper: await vendor(broadcasterId, user, drop) };
+  return { drop, copper: await vendor(broadcasterId, user, drop), tag: await keep(broadcasterId, user, drop) };
 }
 
 const RANK: Quality[] = ["Poor", "Common", "Uncommon", "Rare", "Epic", "Legendary"];
@@ -162,7 +175,9 @@ export async function wowLootNote(broadcasterId: string, user: string, monsterNa
     const c = await getCharacter(user, broadcasterId);
     if (!c?.wow) return "";
     const d = rollWowDrop(monsterName, cr, crValue);
-    return ` 🎁 Loot: ${dropText(d)}${sold(await vendor(broadcasterId, user, d))}.`;
+    const tag = await keep(broadcasterId, user, d);
+    const hold = tag && !["Poor", "Common"].includes(d.quality) ? ` (!equip ${tag.slice(2)} to hold it)` : "";
+    return ` 🎁 Loot: ${dropText(d)}${tag}${sold(await vendor(broadcasterId, user, d))}${hold}.`;
   } catch {
     return "";
   }
@@ -188,7 +203,7 @@ export async function wowGroupLootNote(
       const rolls = wow.map((u) => ({ u, r: 1 + Math.floor(Math.random() * 100) }));
       const best = rolls.reduce((a, b) => (b.r > a.r ? b : a));
       const need = wow.length > 1 ? ` — ${best.u} wins the Need roll (${best.r})` : ` — ${best.u}`;
-      lines.push(`${dropText(d)}${need}${sold(await vendor(broadcasterId, best.u, d))}`);
+      lines.push(`${dropText(d)}${await keep(broadcasterId, best.u, d)}${need}${sold(await vendor(broadcasterId, best.u, d))}`);
     }
     return ` 🎁 Loot: ${lines.join("; ")}.`;
   } catch {

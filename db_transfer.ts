@@ -5,8 +5,9 @@ import { sqlite } from "./sqlite.ts";
 /** Moves a character (and what hangs off it in this channel) from one
  * username to another — for a viewer who renamed their Twitch account.
  * Carries the character, its backup, its Wild Shape and Hunt & Hoard state,
- * its map tokens and its party memberships/leadership. Coin, watch time and
- * other per-viewer stats stay put. All in one transaction. Returns
+ * its WoW trophies, its map tokens and its party memberships/leadership. Coin,
+ * watch time and other per-viewer stats stay put. All in one transaction
+ * (the trophies just after it). Returns
  * "no_character" when `from` has none here, "taken" when `to` already has
  * one (reset it first), or "ok". */
 export async function transferCharacter(
@@ -48,5 +49,7 @@ export async function transferCharacter(
     { sql: "UPDATE parties SET owner = ? WHERE broadcaster_id = ? AND owner = ?", args: [to, b, from] },
     { sql: "DELETE FROM creation_sessions WHERE broadcaster_id = ? AND username = ?", args: [b, from] },
   ] as any);
+  // A WoW hero's trophies (wow_trophies.ts) move too; the table may not exist yet.
+  await sqlite.execute("UPDATE wow_trophies SET username = ? WHERE broadcaster_id = ? AND username = ?", [to, b, from]).catch(() => {});
   return "ok";
 }

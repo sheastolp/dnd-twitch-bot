@@ -48,6 +48,7 @@ import { FAVICON_PATHS, handleFavicon } from "./favicon.ts";
 import { handleSeoRoute, renderHomePage, seoHead } from "./seo_pages.ts";
 import { handleOrreryFeedRoute } from "./orrery_feed.ts";
 import { LISTEN_PAGE_CSS, renderListenLogText, renderListenPage } from "./listen_page.ts";
+import { listTrophies } from "./wow_trophies.ts";
 
 async function retryPendingEventSubCancellations() {
   const pending = await getPendingEventSubCancellations(5);
@@ -825,7 +826,8 @@ export async function handleWebRoute(req: Request, url: URL, path: string): Prom
     if (!broadcaster || Number(broadcaster.connected) !== 1) return new Response("Character page unavailable for this channel.", { status: 404 });
     const c = await getCharacter(username.toLowerCase(), channelId);
     if (!c) return new Response("No character found for that user in this channel.", { status: 404 });
-    return new Response(renderCharacterPage(c), {
+    const trophies = await listTrophies(channelId, username.toLowerCase()).catch(() => []);
+    return new Response(renderCharacterPage(c, trophies), {
       headers: { "Content-Type": "text/html; charset=utf-8" },
     });
   }

@@ -268,7 +268,7 @@ export async function settleAutohunt(
       if (c.wow) {
         const w = await awardWowDrop(bid, username, monster.name, monster.cr, monster.crValue);
         copper += w.copper;
-        drop = ` 🎁 ${QUALITY_ICON[w.drop.quality]} [${w.drop.item}]${w.copper ? " (sold)" : ""}`;
+        drop = ` 🎁 ${QUALITY_ICON[w.drop.quality]} [${w.drop.item}]${w.tag}${w.copper ? " (sold)" : ""}`;
       }
       // Hunt and Hoard bounties count autohunt kills too (no-op with monster hunts off).
       const bounty = await creditBounty(bid, username, monster.name);
