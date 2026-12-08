@@ -17,6 +17,7 @@
 //     "some_helper",
 //   ];
 export const MY_BOT_ACCOUNTS: string[] = [
+  "rosinhost", // Rosin: shares the AI Pool, so the babushka mustn't answer it
 ];
 // ─────────────────────────────────────────────────────────────────────────
 
