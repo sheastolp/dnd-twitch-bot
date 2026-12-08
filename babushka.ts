@@ -24,11 +24,12 @@
 // AI replies go through openai.ts (OpenAI, Ollama or the AI Pool, see
 // there), same pattern as npcs.ts / haggle.ts. MENTION_REPLY_MODEL picks the
 // model when none is picked on /admin/ai. She waits up to
-// MENTION_REPLY_TIMEOUT_S (90) for the AI before grumbling a canned line:
-// the AI Pool is shared (Rosin, other bots), and the streamer would rather
-// she waits for a real answer than grumbles. A busy answer (503/429, a 5xx,
-// a dropped connection) is asked again after a short wait while time is
-// left; canned lines are for the AI being off, or still failing after that.
+// MENTION_REPLY_TIMEOUT_S (30) for the AI before grumbling a canned line.
+// The AI Pool is shared with Rosin and other bots and answers one request
+// at a time, so a busy answer (503/429, a 5xx, a dropped connection) is not
+// asked again: she grumbles a canned line instead of taking turns away from
+// Rosin. (Asking again after short waits, for up to 90 s, made Rosin slow
+// and left it without answers, Dec 2026.)
 
 import { ensureOrrery, orreryBotPerson, orreryPromptLine } from "./orrery.ts";
 import { isAiBusy, isAiEnabled, isAiOff, OpenAI } from "./openai.ts";
@@ -45,7 +46,7 @@ const MODEL = Deno.env.get("MENTION_REPLY_MODEL") ?? "gpt-4o-mini";
 const MAX_MESSAGE_LEN = 400;
 const MAX_REPLY_LEN = 400;
 const REPLY_MAX_TOKENS = 220;
-const TIMEOUT_MS = Math.max(5, Number(Deno.env.get("MENTION_REPLY_TIMEOUT_S") ?? "90")) * 1000;
+const TIMEOUT_MS = Math.max(5, Number(Deno.env.get("MENTION_REPLY_TIMEOUT_S") ?? "30")) * 1000;
 const USER_COOLDOWN_MS = Math.max(0, Number(Deno.env.get("MENTION_REPLY_USER_COOLDOWN_S") ?? "5")) * 1000;
 const CHANNEL_COOLDOWN_MS = Math.max(0, Number(Deno.env.get("MENTION_REPLY_CHANNEL_COOLDOWN_S") ?? "1")) * 1000;
 /** Exchanges (user + reply) kept per channel for context. */
@@ -54,17 +55,6 @@ const HISTORY_PAIRS = 6;
 const CONTEXT_LINES = 12;
 /** A second try only starts with at least this much of her time left. */
 const MIN_RETRY_MS = 5000;
-/** First wait after a busy answer from the AI; doubles up to the max. */
-const BUSY_WAIT_MS = Math.max(50, Number(Deno.env.get("MENTION_REPLY_BUSY_WAIT_MS") ?? "1500"));
-const BUSY_WAIT_MAX_MS = 6000;
-
-/** A busy or flaky answer worth asking again: 429, any 5xx, or a dropped
- * connection. Not her own time running out (nothing left to wait for). */
-function isTransient(e: unknown): boolean {
-  const name = (e as any)?.name ?? "";
-  if (name === "TimeoutError" || name === "AbortError" || name === "AiBusyError") return false;
-  return /HTTP (?:429|5\d\d)\b/.test(String(e)) || e instanceof TypeError;
-}
 
 const SYSTEM_PROMPT = [
   `You are GuildScribe, the chat bot of a Dungeons & Dragons-flavored Twitch community. In chat you are Babushka: a sharp, sour old Russian grandmother who speaks English with a thick accent.`,
@@ -207,7 +197,7 @@ const lastUserReply = new Map<string, number>();
 const lastChannelReply = new Map<string, number>();
 
 /** How her replies went since GuildScribe started, for /admin/ai. */
-export const babushkaStats = { ai: 0, canned: 0, busy: 0, unusable: 0, failed: 0, retried: 0, waited: 0 };
+export const babushkaStats = { ai: 0, canned: 0, busy: 0, unusable: 0, failed: 0, retried: 0 };
 
 /** Test hook: forgets every channel's conversation and cooldowns. */
 export function resetBabushka() {
@@ -384,34 +374,20 @@ async function generateReply(
     const stream = await streamInfoFor(broadcasterId);
     const earlier = past.filter((t) => t.role === "assistant").map((t) => t.content);
     let attempt = 0;
-    let waits = 0;
     while (attempt < 2) {
       const left = deadline - Date.now();
       if (attempt > 0 && left < MIN_RETRY_MS) break;
-      let completion: any;
-      try {
-        // openai.ts drops the sampling settings for OpenAI reasoning models.
-        completion = await openai.chat.completions.create({
-          model: MODEL,
-          max_completion_tokens: REPLY_MAX_TOKENS,
-          temperature: attempt ? 1.0 : 0.85,
-          top_p: 0.92,
-          presence_penalty: 0.6,
-          frequency_penalty: 0.3,
-          messages: buildMessages({ system, history: past, display, message, chat, stream, retry: attempt > 0 }),
-        }, { timeoutMs: Math.max(1, left), priority: true });
-      } catch (e) {
-        // The shared AI Pool said "busy" or hiccuped: wait a moment and ask
-        // again while there's time, rather than grumbling straight away.
-        const pause = Math.min(BUSY_WAIT_MAX_MS, BUSY_WAIT_MS * 2 ** waits);
-        if (isTransient(e) && deadline - Date.now() > pause + MIN_RETRY_MS) {
-          waits++;
-          babushkaStats.waited++;
-          await new Promise((r) => setTimeout(r, pause));
-          continue;
-        }
-        throw e;
-      }
+      // openai.ts drops the sampling settings for OpenAI reasoning models.
+      // A busy or failing AI throws: a canned grumble, no asking again.
+      const completion: any = await openai.chat.completions.create({
+        model: MODEL,
+        max_completion_tokens: REPLY_MAX_TOKENS,
+        temperature: attempt ? 1.0 : 0.85,
+        top_p: 0.92,
+        presence_penalty: 0.6,
+        frequency_penalty: 0.3,
+        messages: buildMessages({ system, history: past, display, message, chat, stream, retry: attempt > 0 }),
+      }, { timeoutMs: Math.max(1, left), priority: true });
       if (attempt > 0) babushkaStats.retried++;
       attempt++;
       const raw = String(completion.choices?.[0]?.message?.content ?? "");

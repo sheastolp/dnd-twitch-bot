@@ -12,7 +12,6 @@ Deno.env.set("ORRERY_NO_TIMER", "1");
 Deno.env.set("MENTION_REPLY_USER_COOLDOWN_S", "0");
 Deno.env.set("MENTION_REPLY_CHANNEL_COOLDOWN_S", "0");
 Deno.env.set("TWITCH_BOT_LOGIN", "guildscribebot");
-Deno.env.set("MENTION_REPLY_BUSY_WAIT_MS", "50");
 for (const k of ["TWITCH_CLIENT_ID", "TWITCH_CLIENT_SECRET", "TWITCH_BOT_ID"]) Deno.env.set(k, "test");
 
 // Twitch: chat messages land in `sent`; the channel is playing Baldur's
@@ -216,17 +215,19 @@ Deno.test({
 });
 
 Deno.test({
-  name: "a busy AI is waited for and asked again, not answered with a canned line",
+  name: "a busy AI is not asked again: the shared AI Pool is left for Rosin and a canned line goes out",
   ...opts,
   fn: async () => {
     resetBabushka();
     clearChatLines();
-    reset(503, 429, 502, "Stew? Da, good stew needs time, like good stream. Raise mug, RosinHost.");
+    reset(503, "never asked");
     await maybeReplyToMention("@GuildScribeBot Let's raise a mug for those who miss their turns at the bar!", "rosinhost", "RosinHost", CH, false);
-    assertEquals(aiAsked.length, 4);
-    assertEquals(sent, ["@RosinHost Stew? Da, good stew needs time, like good stream. Raise mug, RosinHost."]);
-    assertEquals(babushkaStats.waited, 3);
-    assertEquals(babushkaStats.canned, 0);
+    assertEquals(aiAsked.length, 1);
+    assertEquals(sent.length, 1);
+    assert(sent[0].startsWith("@RosinHost "), sent[0]);
+    assert(!sent[0].includes("never asked"));
+    assertEquals(babushkaStats.busy, 1);
+    assertEquals(babushkaStats.canned, 1);
   },
 });
 

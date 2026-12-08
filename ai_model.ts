@@ -314,7 +314,7 @@ function page(s: PageState): Response {
     ? "The AI runs !haggle, NPCs, !askme and the @-mention babushka (and rewords plain replies, if that's switched on below). If it's slow, busy or garbled, the canned line goes out instead."
     : "Nothing is sent to the AI. Every reply uses GuildScribe's canned lines, and !haggle, NPCs, !askme and the babushka answer with their built-in ones."}</p>
 <button type="submit" name="intent" value="${on ? "power_off" : "power_on"}" class="${on ? "ghost" : "ember"}" role="switch" aria-checked="${on}">${on ? "Turn AI off" : "Turn AI on"}</button>
-${on ? `<p class="small">@-mention babushka: <strong>${babushkaStats.ai}</strong> replies written by the AI, <strong>${babushkaStats.canned}</strong> canned grumbles instead (${babushkaStats.busy} AI still busy after the wait, ${babushkaStats.unusable} garbled or repeated tries, ${babushkaStats.failed} errors; ${babushkaStats.waited} waits for a busy AI, ${babushkaStats.retried} second tries). Details are on the operator logs as mention_reply_error.</p>` : ""}
+${on ? `<p class="small">@-mention babushka: <strong>${babushkaStats.ai}</strong> replies written by the AI, <strong>${babushkaStats.canned}</strong> canned grumbles instead (${babushkaStats.busy} AI busy or too slow, ${babushkaStats.unusable} garbled or repeated tries, ${babushkaStats.failed} errors; ${babushkaStats.retried} second tries). Details are on the operator logs as mention_reply_error.</p>` : ""}
 <p class="muted small">One switch for every channel. Bot admins can also type <code>!ai on</code> or <code>!ai off</code> in chat.${powerChangedAt ? ` Last switched ${new Date(powerChangedAt).toISOString().replace("T", " ").slice(0, 16)} UTC.` : ""}</p>
 </form>`;
   const rw = isRewordEnabled();
