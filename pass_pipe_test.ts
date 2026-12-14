@@ -39,7 +39,8 @@ Deno.test("passLine names one active chatter in both spots, never bots, the send
 Deno.test("passLine skips quiet chatters and the last pick, and has a fallback", async () => {
   clearActiveChatters();
   noteActiveChatter("pp2", "oldtimer", "OldTimer", NOW - PASS_WINDOW_MS - 1);
-  assertEquals((await passLine("pp2", "host", "@Alice", 0, NOW)).includes("the tavern's quiet"), true);
+  assertEquals((await passLine("pp2", "host", "@Alice", 0, NOW)).includes("but chat's quiet"), true);
+  assertEquals((await passLine("pp2", "host", "@Alice", 0, NOW)).toLowerCase().includes("tavern"), false);
   assertEquals((await passLine("pp2", "host", "@Alice", 0, NOW)).startsWith("Alice "), true);
 
   noteActiveChatter("pp2", "bob", "Bob", NOW - 5000);
