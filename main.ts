@@ -29,6 +29,7 @@ import { ensureReplyPageTables, purgeReplyPages } from "./replypages.ts";
 import { handleWhisperTestCommand } from "./whispertest.ts";
 import { noteChatMessage } from "./chat_pace.ts";
 import { noteChatLine } from "./chat_context.ts";
+import { noteActiveChatter } from "./pass_pipe.ts";
 import { ensureBattleLogTables } from "./battle_log.ts";
 import { ensureSavingThrowTables, purgeSavingThrowData } from "./savingthrows.ts";
 import { ensureSwearJarTables, handleJarCommand, maybeChargeSwearJar, purgeSwearJarData } from "./swearjar.ts";
@@ -576,6 +577,8 @@ async function handleNotification(body: any): Promise<Response | void> {
   // What chat is talking about, for the @-mention babushka (chat_context.ts).
   // After moderation, so spam and ignored viewers never become her context.
   if (!viaWhisper) noteChatLine(broadcasterId, chatter, display, chatMessage);
+  // Who's around, for puff puff pass (pass_pipe.ts); commands count too.
+  if (!viaWhisper) noteActiveChatter(broadcasterId, chatter, display);
 
   // Stay quiet in chat while the channel is offline — but let mod+ (the
   // broadcaster, lead moderators and moderators; see hasModeratorBadge in

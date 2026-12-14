@@ -49,6 +49,7 @@ import { handleSeoRoute, renderHomePage, seoHead } from "./seo_pages.ts";
 import { handleOrreryFeedRoute } from "./orrery_feed.ts";
 import { LISTEN_PAGE_CSS, renderListenLogText, renderListenPage } from "./listen_page.ts";
 import { listTrophies } from "./wow_trophies.ts";
+import { handlePassRoute } from "./pass_pipe.ts";
 
 async function retryPendingEventSubCancellations() {
   const pending = await getPendingEventSubCancellations(5);
@@ -89,6 +90,9 @@ export async function handleWebRoute(req: Request, url: URL, path: string): Prom
   // The live link with the Grand Orrery (orrery_feed.ts).
   const orreryFeed = await handleOrreryFeedRoute(req, path);
   if (orreryFeed) return orreryFeed;
+  // Puff puff pass for another bot's !pass command (pass_pipe.ts): one active chatter, whole line as plain text.
+  const pass = await handlePassRoute(req, url, path, getBroadcasterByLogin);
+  if (pass) return pass;
   if (req.method === "GET" && path === "/api/channels") {
     try {
       return new Response(JSON.stringify({ channels: await listShowcaseChannels(Deno.env.get("TWITCH_BOT_ID") ?? "") }), {
