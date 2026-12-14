@@ -113,7 +113,7 @@ export async function passLine(
   const last = lastPicked.get(broadcasterId);
   if (pool.length > 1 && last) pool = pool.filter((c) => c.login !== last);
   if (pool.length === 0) {
-    return `${from} looks around for someone to pass to, but the tavern's quiet. Puff puff, ${from}, keep it lit!`;
+    return `${from} looks around for someone to pass to, but chat's quiet. Puff puff, ${from}, keep it lit!`;
   }
   const pick = pool[Math.min(pool.length - 1, Math.floor(roll * pool.length))];
   lastPicked.set(broadcasterId, pick.login);
