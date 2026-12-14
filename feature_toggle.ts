@@ -59,6 +59,7 @@ const ALIASES: Record<string, string> = {
   tip: "tips", donate: "tips", donations: "tips",
   steampicker: "steam", randomgame: "steam",
   soundalert: "soundalerts", soundclips: "soundalerts",
+  pass: "passpipe", puffpuffpass: "passpipe", puff: "passpipe",
   gambling: "gamble", dragonsdice: "gamble", dragondice: "gamble",
 };
 
