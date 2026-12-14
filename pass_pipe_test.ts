@@ -69,6 +69,7 @@ Deno.test("GET /pass: switch, unknown channel, plain text", async () => {
   assertEquals(await handlePassRoute(new Request("https://example.test/other"), new URL("https://example.test/other"), "/other", lookup), null);
   assertEquals((await get(""))?.includes("?channel="), true);
   assertEquals((await get("?channel=nobody&from=a"))?.includes("isn't connected"), true);
+  await setCommandGroupEnabled("pp3", "passpipe", false);
   assertEquals((await get("?channel=tavern&from=a"))?.includes("switched off"), true);
   await setCommandGroupEnabled("pp3", "passpipe", true);
   noteActiveChatter("pp3", "bob", "Bob");
