@@ -19,6 +19,8 @@ import { syncStreamListening } from "./stream_listen.ts";
 import { runHydrationReminders } from "./hydrate.ts";
 import { runShotTitleCheck } from "./shots_auto.ts";
 import { loadAiSettings } from "./ai_model.ts";
+import { startPassWatch } from "./pass_watch.ts";
+import { getBroadcasterByLogin } from "./db.ts";
 
 const PORT = Number(Deno.env.get("PORT") || 8801);
 const HOST = Deno.env.get("HOST") || "127.0.0.1";
@@ -58,6 +60,10 @@ every("shots_title_cron", 2, () => runShotTitleCheck());
 // Hearing the streamer for the shot counter (stream_listen.ts): start/stop
 // audio captures as channels go live or switch it on/off.
 setInterval(() => syncStreamListening().catch((e) => console.error("stream_listen failed:", e)), 30_000);
+
+// Puff puff pass in friends' channels that don't run GuildScribe (pass_watch.ts):
+// read their chat as a logged-out guest, never posting there.
+startPassWatch(async (login) => Number((await getBroadcasterByLogin(login))?.connected) === 1);
 
 // The AI address and model picked on /admin/ai (ai_model.ts); AI replies wait for it.
 loadAiSettings();

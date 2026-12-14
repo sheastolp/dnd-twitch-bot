@@ -23,10 +23,15 @@
 // Off by default, like every switch: "passpipe" on the dashboard, or
 // !feature pass on. While it's off (or the channel isn't connected) the reply
 // says so, since the other bot posts whatever comes back.
+//
+// A channel that doesn't run GuildScribe at all works too, read-only, once
+// it's on pass_watch.ts's list: GuildScribe reads that chat as a logged-out
+// guest and never posts there. Being on that list is the switch.
 
 import { isCommandGroupEnabled } from "./db.ts";
 import { isBotAccount } from "./bot_accounts.ts";
 import { getChannelBotLogins } from "./channel_bots.ts";
+import { isWatchedChannel, watchKey } from "./pass_watch.ts";
 
 export const PASS_WINDOW_MS = 10 * 60_000;
 const MAX_KEPT = 200; // chatters per channel
@@ -52,6 +57,11 @@ export function noteActiveChatter(broadcasterId: string, login: string, display:
     }
   }
   seen.set(broadcasterId, list);
+}
+
+/** Drops a viewer from the list (timed out or banned). */
+export function forgetActiveChatter(broadcasterId: string, login: string) {
+  seen.get(broadcasterId)?.delete(String(login ?? "").toLowerCase());
 }
 
 /** Name as the other bot sends it: "@Dr_Dactyl" → "Dr_Dactyl". Letters,
@@ -129,6 +139,10 @@ export async function handlePassRoute(
   } catch (e) {
     console.error("pass: channel lookup failed", e);
   }
+  const from = url.searchParams.get("from") ?? url.searchParams.get("user") ?? url.searchParams.get("sender");
+  if ((!conn || Number(conn.connected) !== 1) && isWatchedChannel(channel)) {
+    return new Response(await passLine(watchKey(channel), channel.toLowerCase(), from), { headers: TEXT });
+  }
   if (!conn || Number(conn.connected) !== 1) {
     return new Response(`GuildScribe isn't connected to ${channel}'s chat, so it can't see who's around.`, { headers: TEXT });
   }
@@ -136,7 +150,6 @@ export async function handlePassRoute(
   if (!(await isCommandGroupEnabled(broadcasterId, "passpipe"))) {
     return new Response("Puff puff pass is switched off in GuildScribe. Mods: !feature pass on", { headers: TEXT });
   }
-  const from = url.searchParams.get("from") ?? url.searchParams.get("user") ?? url.searchParams.get("sender");
   return new Response(await passLine(broadcasterId, String(conn.login ?? channel), from), { headers: TEXT });
 }
 
