@@ -50,6 +50,7 @@ import { handleOrreryFeedRoute } from "./orrery_feed.ts";
 import { LISTEN_PAGE_CSS, renderListenLogText, renderListenPage } from "./listen_page.ts";
 import { listTrophies } from "./wow_trophies.ts";
 import { handlePassRoute } from "./pass_pipe.ts";
+import { handleRandomViewerRoute } from "./random_viewer.ts";
 
 async function retryPendingEventSubCancellations() {
   const pending = await getPendingEventSubCancellations(5);
@@ -93,6 +94,9 @@ export async function handleWebRoute(req: Request, url: URL, path: string): Prom
   // Puff puff pass for another bot's !pass command (pass_pipe.ts): one active chatter, whole line as plain text.
   const pass = await handlePassRoute(req, url, path, getBroadcasterByLogin);
   if (pass) return pass;
+  // Random active viewer (or the streamer) for another bot's custom-API variable (random_viewer.ts): one name, plain text.
+  const randomViewer = await handleRandomViewerRoute(req, url, path, getBroadcasterByLogin);
+  if (randomViewer) return randomViewer;
   if (req.method === "GET" && path === "/api/channels") {
     try {
       return new Response(JSON.stringify({ channels: await listShowcaseChannels(Deno.env.get("TWITCH_BOT_ID") ?? "") }), {
