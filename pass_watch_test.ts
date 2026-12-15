@@ -31,12 +31,20 @@ Deno.test("IRC lines from the guest connection fill the list; timeouts and bans 
   assertEquals(handleIrcLine(msg("neffythekitten", "neffythekitten"), NOW), "privmsg");
   assertEquals(handleIrcLine(msg("troll", "Troll"), NOW), "privmsg");
   assertEquals(handleIrcLine("@ban-duration=600 :tmi.twitch.tv CLEARCHAT #luminous_valerie :troll"), "clear");
+  const got = new Set<string>();
   for (let i = 0; i < 10; i++) {
-    assertEquals(
-      await passLine(watchKey("luminous_valerie"), "luminous_valerie", "Dr_Dactyl", i / 10, NOW),
-      "Dr_Dactyl passes the pipe to neffythekitten. Puff puff, neffythekitten!",
-    );
+    clearActiveChatters();
+    for (const [l, d] of [["streamelements", "StreamElements"], ["luminous_valerie", "Luminous_Valerie"], ["dr_dactyl", "Dr_Dactyl"], ["neffythekitten", "neffythekitten"], ["troll", "Troll"]]) {
+      handleIrcLine(msg(l, d), NOW);
+    }
+    handleIrcLine("@ban-duration=600 :tmi.twitch.tv CLEARCHAT #luminous_valerie :troll");
+    got.add(await passLine(watchKey("luminous_valerie"), "luminous_valerie", "Dr_Dactyl", i / 10, NOW));
   }
+  // The streamer is always in the pool; the banned troll and bots never are.
+  assertEquals([...got].sort(), [
+    "Dr_Dactyl passes the pipe to Luminous_Valerie. Puff puff, Luminous_Valerie!",
+    "Dr_Dactyl passes the pipe to neffythekitten. Puff puff, neffythekitten!",
+  ]);
 });
 
 Deno.test("GET /pass for a watched channel that isn't connected to GuildScribe", async () => {
@@ -44,9 +52,13 @@ Deno.test("GET /pass for a watched channel that isn't connected to GuildScribe",
   await ensureChannelBotTables();
   clearActiveChatters();
   handleIrcLine(msg("bob", "Bob"));
-  const url = new URL("https://example.test/pass?channel=Luminous_Valerie&from=Alice");
+  const url = new URL("https://example.test/pass?channel=Luminous_Valerie&from=Luminous_Valerie");
   const res = await handlePassRoute(new Request(url), url, "/pass", async () => null);
-  assertEquals(await res?.text(), "Alice passes the pipe to Bob. Puff puff, Bob!");
+  assertEquals(await res?.text(), "Luminous_Valerie passes the pipe to Bob. Puff puff, Bob!");
+  clearActiveChatters();
+  const url2 = new URL("https://example.test/pass?channel=Luminous_Valerie&from=Alice");
+  const res3 = await handlePassRoute(new Request(url2), url2, "/pass", async () => null);
+  assertEquals(await res3?.text(), "Alice passes the pipe to luminous_valerie. Puff puff, luminous_valerie!");
   const other = new URL("https://example.test/pass?channel=stranger&from=Alice");
   const res2 = await handlePassRoute(new Request(other), other, "/pass", async () => null);
   assertEquals((await res2?.text())?.includes("isn't connected"), true);

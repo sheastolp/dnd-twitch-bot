@@ -9,10 +9,12 @@
 //     → "<from> passes the pipe to <name>. Puff puff, <name>!"   (plain text)
 //
 // <name> is one viewer who typed in this channel's chat in the last
-// PASS_WINDOW_MS (10 minutes): never the sender, the broadcaster, GuildScribe
-// itself, a known bot (bot_accounts.ts: StreamElements, Nightbot, Streamlabs,
-// Moobot, Fossabot, RosinHost, any login ending in "bot", BOT_USERNAMES) or a
-// name on the channel's own 🧾 Bot list (channel_bots.ts). Viewers on the
+// PASS_WINDOW_MS (10 minutes), or the streamer, who is always in the pool
+// whether they've chatted or not (unless they're the one passing). Never the
+// sender, GuildScribe itself, a known bot (bot_accounts.ts: StreamElements,
+// Nightbot, Streamlabs, Moobot, Fossabot, RosinHost, any login ending in
+// "bot", BOT_USERNAMES) or a name on the channel's own 🧾 Bot list
+// (channel_bots.ts). Viewers on the
 // ignore list (!ignore) and messages the spam filters removed never get this
 // far (main.ts notes chatters after moderation). The last person picked is
 // skipped when anyone else is around, so the pipe keeps moving.
@@ -71,15 +73,16 @@ export function cleanName(raw: string | null | undefined): string {
   return String(raw ?? "").replace(/^[@\s]+/, "").match(/^[\p{L}\p{N}_]{1,25}/u)?.[0] ?? "";
 }
 
-/** Display names of everyone who could get the pipe, most recent first. */
+/** Display names of everyone who could get the pipe: active chatters, most
+ * recent first, then the streamer (always, unless they're the sender). */
 export async function passCandidates(
   broadcasterId: string,
   broadcasterLogin: string,
   from: string,
   now = Date.now(),
+  broadcasterDisplay = "",
 ): Promise<Array<{ login: string; display: string }>> {
-  const list = seen.get(broadcasterId);
-  if (!list) return [];
+  const list = seen.get(broadcasterId) ?? new Map<string, Seen>();
   const sender = from.toLowerCase();
   const owner = broadcasterLogin.toLowerCase();
   const botId = Deno.env.get("TWITCH_BOT_ID") ?? "";
@@ -97,7 +100,10 @@ export async function passCandidates(
     if (isBotAccount(login, "", botId) || channelBots.has(login)) continue;
     out.push({ login, display: s.display });
   }
-  return out.reverse();
+  out.reverse();
+  const ownerDisplay = cleanName(broadcasterDisplay) || list.get(owner)?.display || broadcasterLogin;
+  if (owner && owner !== sender && ownerDisplay.toLowerCase() !== sender) out.push({ login: owner, display: ownerDisplay });
+  return out;
 }
 
 /** The line the other bot posts. `roll` in [0, 1) picks the name. */
@@ -107,9 +113,10 @@ export async function passLine(
   fromRaw: string | null | undefined,
   roll = Math.random(),
   now = Date.now(),
+  broadcasterDisplay = "",
 ): Promise<string> {
   const from = cleanName(fromRaw) || "Someone";
-  let pool = await passCandidates(broadcasterId, broadcasterLogin, from, now);
+  let pool = await passCandidates(broadcasterId, broadcasterLogin, from, now, broadcasterDisplay);
   const last = lastPicked.get(broadcasterId);
   if (pool.length > 1 && last) pool = pool.filter((c) => c.login !== last);
   if (pool.length === 0) {
@@ -150,7 +157,8 @@ export async function handlePassRoute(
   if (!(await isCommandGroupEnabled(broadcasterId, "passpipe"))) {
     return new Response("Puff puff pass is switched off in GuildScribe. Mods: !feature pass on", { headers: TEXT });
   }
-  return new Response(await passLine(broadcasterId, String(conn.login ?? channel), from), { headers: TEXT });
+  const login = String(conn.login ?? channel);
+  return new Response(await passLine(broadcasterId, login, from, Math.random(), Date.now(), String(conn.display_name || login)), { headers: TEXT });
 }
 
 /** Test hook. */
