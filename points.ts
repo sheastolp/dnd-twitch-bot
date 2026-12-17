@@ -428,6 +428,9 @@ async function showBalance(username: string, label: string, broadcasterId: strin
 
 // ── Giveaways ──
 
+/** How coin is earned, for paid giveaways: the ways, never the rate or how long it takes. */
+const GIVEAWAY_EARN_HINT = "earn coin by chatting while the stream is live and slaying monsters";
+
 async function handleGiveaway(
   args: string,
   chatter: string,
@@ -499,7 +502,7 @@ async function giveawayStatus(display: string, broadcasterId: string): Promise<b
   }
   const totals = await getGiveawayTotals(broadcasterId);
   const how = giveaway.cost > 0
-    ? `${coin(giveaway.cost)} per ticket, up to ${giveaway.maxTickets} each — !giveaway enter [tickets]`
+    ? `${coin(giveaway.cost)} per ticket, up to ${giveaway.maxTickets} each — !giveaway enter [tickets] (${GIVEAWAY_EARN_HINT})`
     : `free to enter — !giveaway enter`;
   await sendChatMessage(
     `🎁 Giveaway: ${giveaway.prize} | ${how} | ${fmt(totals.entrants)} entrant${totals.entrants === 1 ? "" : "s"}, ${fmt(totals.tickets)} ticket${totals.tickets === 1 ? "" : "s"}`,
@@ -554,7 +557,7 @@ async function giveawayStart(rest: string, chatter: string, display: string, bro
   await sendChatMessage(
     `🎁 GIVEAWAY: ${prize}! ${
       cost > 0
-        ? `Tickets cost ${coin(cost)} each (max ${tickets} per person) — type !giveaway enter [tickets]`
+        ? `Tickets cost ${coin(cost)} each (max ${tickets} per person) — type !giveaway enter [tickets]. Short on coin? ${GIVEAWAY_EARN_HINT[0].toUpperCase()}${GIVEAWAY_EARN_HINT.slice(1)}.`
         : `Free to enter — type !giveaway enter`
     }`,
     broadcasterId,
@@ -595,7 +598,7 @@ async function giveawayEnter(rest: string, chatter: string, display: string, bro
     const total = giveaway.cost * buying;
     if (!(await trySpend(broadcasterId, chatter, total))) {
       await sendChatMessage(
-        `@${display} ${buying} ticket${buying === 1 ? "" : "s"} cost${buying === 1 ? "s" : ""} ${coin(total)} — check your purse with !gold; coin finds those who stick with the guild.`,
+        `@${display} ${buying} ticket${buying === 1 ? "" : "s"} cost${buying === 1 ? "s" : ""} ${coin(total)} — check your purse with !gold, and ${GIVEAWAY_EARN_HINT}.`,
         broadcasterId,
       );
       return true;
