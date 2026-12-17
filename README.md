@@ -490,7 +490,7 @@ The command is `!gold` and the leaderboard lives under `!gold top` on purpose: `
 | `!gold status` | Check whether it's on (open to everyone) |
 | `!giveaway` | Current giveaway, ticket price and entry counts |
 | `!giveaway enter [tickets]` | Enter; free giveaways are one entry, paid ones cost coin per ticket up to the per-person cap |
-| `!giveaway start [cost=<amount>] [max=N] <prize>` | Open a giveaway, e.g. `!giveaway start cost=5sp max=5 Steam key` (no spaces inside the cost) *(mod)* |
+| `!giveaway start [cost=<amount>] [max=N] <prize>` | Open a giveaway, e.g. `!giveaway start cost=5sp max=5 Steam key` (no spaces inside the cost). Paid giveaways add a line on how to earn coin, worded by the dashboard's Gold ⚙ Options → *How to earn coin* (default: chatting while live and slaying monsters, no rates) *(mod)* |
 | `!giveaway draw` | Pick a winner (weighted by tickets) and close entries *(mod)* |
 | `!giveaway reroll` | Draw again, excluding anyone already drawn *(mod)* |
 | `!giveaway cancel` | Call it off and refund every ticket *(mod)* |

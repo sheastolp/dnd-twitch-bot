@@ -20,7 +20,10 @@ import { shotWordProblem } from "./shots.ts";
 
 const OPTIONS_CACHE_MS = 30_000;
 
-type Kind = "duration" | "number" | "percent" | "multiplier" | "word";
+type Kind = "duration" | "number" | "percent" | "multiplier" | "word" | "text";
+
+/** Longest value a text option takes (one chat line's worth of wording). */
+export const MAX_OPTION_TEXT = 150;
 
 export type OptionDef = {
   key: string;
@@ -37,6 +40,7 @@ export type OptionDef = {
   unit?: "s" | "m";
   /** Number kinds: whole numbers only. */
   int?: boolean;
+  /** Text kinds hold free wording (MAX_OPTION_TEXT characters, case kept); read with optWord. */
   /** Word kinds: the only words accepted (otherwise any 2–20 letters or numbers). */
   choices?: string[];
   /** Word kinds: an extra check on a typed word; returns why it's refused, or null. */
@@ -70,6 +74,8 @@ export const OPTIONS: OptionDef[] = [
     def: env("ROB_COOLDOWN_SECONDS", 300, 10, 86_400), min: 10, max: 86_400, suggest: ["1m", "5m", "15m", "1h"] },
   { key: "rob.protect", bundle: "gold", label: "Safe from robbery after being robbed", kind: "duration", unit: "s",
     def: env("ROB_PROTECT_SECONDS", 600, 0, 86_400), min: 0, max: 86_400, suggest: ["off", "5m", "10m", "30m"] },
+  { key: "gold.giveawayHint", bundle: "gold", label: "How to earn coin (shown on paid giveaways)", help: "Your own words for how viewers get coin, added to paid giveaway announcements, !giveaway and the \"can't afford it\" reply. Leave out rates or times if you'd rather viewers didn't work out how long a ticket takes.", kind: "text",
+    def: "earn coin by chatting while the stream is live and slaying monsters", suggest: ["earn coin by chatting while the stream is live and slaying monsters", "hang out in chat and hunt monsters to fill your purse"] },
   // Fighting & hunts
   { key: "hunt.cooldown", bundle: "fighting", label: "Rest between monster hunts", help: "Same as !huntcooldown in chat.", kind: "duration", unit: "s",
     def: env("HUNT_COOLDOWN_SECONDS", 120, 0, 3600), min: 0, max: 3600, suggest: ["off", "1m", "2m", "5m", "10m"], table: "hunt_settings" },
@@ -235,7 +241,7 @@ export async function optionInputs(broadcasterId: string): Promise<Record<string
   const out: Record<string, string> = {};
   for (const o of OPTIONS) {
     const raw = set.get(o.key);
-    out[o.key] = raw === undefined ? "" : o.kind === "word" ? raw : formatValue(o, Number(raw));
+    out[o.key] = raw === undefined ? "" : (o.kind === "word" || o.kind === "text") ? raw : formatValue(o, Number(raw));
   }
   return out;
 }
@@ -246,7 +252,7 @@ const clamp = (o: OptionDef, n: number) => Math.min(o.max ?? Infinity, Math.max(
 
 /** 90 → "90s", 600 → "10m", 5400 → "1h30m", 0 → "off"; numbers as typed; percents with "%". */
 export function formatValue(o: OptionDef, n: number): string {
-  if (o.kind === "word") return String(n);
+  if (o.kind === "word" || o.kind === "text") return String(n);
   if (o.kind === "percent") return `${+n.toFixed(2)}%`;
   if (o.kind === "multiplier") return `×${+n.toFixed(2)}`;
   if (o.kind !== "duration") return String(+n.toFixed(2));
@@ -258,12 +264,18 @@ export function formatValue(o: OptionDef, n: number): string {
 }
 
 /** The default as hint text: "default: 10m". */
-export const defaultText = (o: OptionDef) => `default: ${o.kind === "word" ? String(o.def) : formatValue(o, Number(o.def))}`;
+export const defaultText = (o: OptionDef) => `default: ${o.kind === "word" || o.kind === "text" ? String(o.def) : formatValue(o, Number(o.def))}`;
 
 const readable = (o: OptionDef, n: number) => formatValue(o, n).replace(/^×/, "×");
 
 /** Parses what a streamer typed. null = blank (use the default). */
 export function parseOptionInput(o: OptionDef, raw: string): { ok: true; value: string | null } | { ok: false; error: string } {
+  if (o.kind === "text") {
+    const text = raw.replace(/\p{Cc}+/gu, " ").replace(/\s+/g, " ").trim();
+    if (!text || text.toLowerCase() === "default") return { ok: true, value: null };
+    if (text.length > MAX_OPTION_TEXT) return { ok: false, error: `${o.label}: keep it to ${MAX_OPTION_TEXT} characters (that's ${text.length}).` };
+    return { ok: true, value: text };
+  }
   const t = raw.trim().toLowerCase().replace(/,/g, ".");
   if (!t || t === "default") return { ok: true, value: null };
   if (o.kind === "word") {
@@ -312,7 +324,7 @@ export async function saveOptionsFromForm(broadcasterId: string, form: FormData)
     const parsed = parseOptionInput(o, String(field));
     if (!parsed.ok) { errors.push(parsed.error); continue; }
     const before = current.get(o.key) ?? null;
-    if (parsed.value === before || (parsed.value !== null && before !== null && Number(parsed.value) === Number(before) && o.kind !== "word")) continue;
+    if (parsed.value === before || (parsed.value !== null && before !== null && Number(parsed.value) === Number(before) && o.kind !== "word" && o.kind !== "text")) continue;
     await writeOption(broadcasterId, o, parsed.value);
     changed.push(o.label);
   }

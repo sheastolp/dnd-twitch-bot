@@ -58,7 +58,7 @@ import {
   transferPoints,
   trySpend,
 } from "./points_db.ts";
-import { optNum } from "./channel_options.ts";
+import { optNum, optWord } from "./channel_options.ts";
 import { PUBLIC_BASE_URL } from "./config.ts";
 import { settleDueAutohunts } from "./autohunt.ts";
 
@@ -428,8 +428,12 @@ async function showBalance(username: string, label: string, broadcasterId: strin
 
 // ── Giveaways ──
 
-/** How coin is earned, for paid giveaways: the ways, never the rate or how long it takes. */
-const GIVEAWAY_EARN_HINT = "earn coin by chatting while the stream is live and slaying monsters";
+/** The channel's wording for how coin is earned (option gold.giveawayHint), shown on paid giveaways. */
+const earnHint = (broadcasterId: string) => optWord(broadcasterId, "gold.giveawayHint");
+/** Same, as the start of a sentence. */
+const capFirst = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+/** Same, as the end of one: no doubled full stop. */
+const noStop = (s: string) => s.replace(/[.!]+$/, "");
 
 async function handleGiveaway(
   args: string,
@@ -502,7 +506,7 @@ async function giveawayStatus(display: string, broadcasterId: string): Promise<b
   }
   const totals = await getGiveawayTotals(broadcasterId);
   const how = giveaway.cost > 0
-    ? `${coin(giveaway.cost)} per ticket, up to ${giveaway.maxTickets} each — !giveaway enter [tickets] (${GIVEAWAY_EARN_HINT})`
+    ? `${coin(giveaway.cost)} per ticket, up to ${giveaway.maxTickets} each — !giveaway enter [tickets] (${noStop(await earnHint(broadcasterId))})`
     : `free to enter — !giveaway enter`;
   await sendChatMessage(
     `🎁 Giveaway: ${giveaway.prize} | ${how} | ${fmt(totals.entrants)} entrant${totals.entrants === 1 ? "" : "s"}, ${fmt(totals.tickets)} ticket${totals.tickets === 1 ? "" : "s"}`,
@@ -557,7 +561,7 @@ async function giveawayStart(rest: string, chatter: string, display: string, bro
   await sendChatMessage(
     `🎁 GIVEAWAY: ${prize}! ${
       cost > 0
-        ? `Tickets cost ${coin(cost)} each (max ${tickets} per person) — type !giveaway enter [tickets]. Short on coin? ${GIVEAWAY_EARN_HINT[0].toUpperCase()}${GIVEAWAY_EARN_HINT.slice(1)}.`
+        ? `Tickets cost ${coin(cost)} each (max ${tickets} per person) — type !giveaway enter [tickets]. Short on coin? ${capFirst(noStop(await earnHint(broadcasterId)))}.`
         : `Free to enter — type !giveaway enter`
     }`,
     broadcasterId,
@@ -598,7 +602,7 @@ async function giveawayEnter(rest: string, chatter: string, display: string, bro
     const total = giveaway.cost * buying;
     if (!(await trySpend(broadcasterId, chatter, total))) {
       await sendChatMessage(
-        `@${display} ${buying} ticket${buying === 1 ? "" : "s"} cost${buying === 1 ? "s" : ""} ${coin(total)} — check your purse with !gold, and ${GIVEAWAY_EARN_HINT}.`,
+        `@${display} ${buying} ticket${buying === 1 ? "" : "s"} cost${buying === 1 ? "s" : ""} ${coin(total)} — check your purse with !gold. ${capFirst(noStop(await earnHint(broadcasterId)))}.`,
         broadcasterId,
       );
       return true;

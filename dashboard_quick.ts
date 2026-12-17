@@ -14,7 +14,7 @@
 
 import { escapeHtml } from "./utils.ts";
 import { COMMAND_GROUPS } from "./commandgroups.ts";
-import { OPTIONS, defaultText, type OptionDef } from "./channel_options.ts";
+import { MAX_OPTION_TEXT, OPTIONS, defaultText, type OptionDef } from "./channel_options.ts";
 
 export type QuickBundle = {
   key: string;
@@ -259,7 +259,7 @@ function optionField(o: OptionDef, value: string): string {
   const list = `${id}-list`;
   const kind = o.kind === "duration" ? "e.g. 90s, 10m, 1h;" : "";
   return `<label class="qopt" for="${id}"><span class="ql">${escapeHtml(o.label)}</span>
-<input id="${id}" name="opt_${escapeHtml(o.key)}" list="${list}" value="${escapeHtml(value)}" data-was="${escapeHtml(value)}" placeholder="${escapeHtml(defaultText(o))}" autocomplete="off" spellcheck="false" inputmode="${o.kind === "word" || o.kind === "duration" ? "text" : "decimal"}" aria-describedby="${id}-hint">
+<input id="${id}" name="opt_${escapeHtml(o.key)}" list="${list}" value="${escapeHtml(value)}" data-was="${escapeHtml(value)}" placeholder="${escapeHtml(defaultText(o))}" autocomplete="off" spellcheck="${o.kind === "text"}"${o.kind === "text" ? ` maxlength="${MAX_OPTION_TEXT}"` : ""} inputmode="${o.kind === "word" || o.kind === "text" || o.kind === "duration" ? "text" : "decimal"}" aria-describedby="${id}-hint">
 <datalist id="${list}">${o.suggest.map((v) => `<option value="${escapeHtml(v)}"></option>`).join("")}</datalist>
 <small id="${id}-hint">${escapeHtml([o.help, kind, `blank = ${defaultText(o)}`].filter(Boolean).join(" "))}</small></label>`;
 }
