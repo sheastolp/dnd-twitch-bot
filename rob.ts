@@ -170,7 +170,7 @@ export async function handleRobCommand(
     getBalance(broadcasterId, target),
   ]);
   if (!robberPurse || robberPurse.balance <= 0) {
-    await sendChatMessage(`@${display} your own purse is empty — no risk, no robbery. Chat while the stream is live to earn copper.`, broadcasterId);
+    await sendChatMessage(`@${display} your own purse is empty — no risk, no robbery. Join the stream and coin will find its way to you.`, broadcasterId);
     return true;
   }
   if (!targetPurse || targetPurse.balance <= 0) {

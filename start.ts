@@ -23,7 +23,7 @@ export function startGuideText(topic: string | undefined, publicBaseUrl: string)
       return "🛡️ 4/5 Companies: !party create <name> | !party join <name> | !party invite @user | !party list. Then !party hunt <name> sends the whole company after a monster to share the spoils. Next: !start coin";
     case "coin":
     case "gold":
-      return "💰 5/5 Coin: earn copper by chatting while live + monster loot. !gold = your purse, !goldboard = richest, !gold give @user 5sp to share. Haggle with the peddler (!stall, !haggle) when the market's open. Welcome to the guild!";
+      return "💰 5/5 Coin: coin comes to those who join the stream and slay monsters. !gold = your purse, !goldboard = richest, !gold give @user 5sp to share. Haggle with the peddler (!stall, !haggle) when the market's open. Welcome to the guild!";
     default:
       return `🏰 Getting started: 1) !createchar makes your hero 2) !char shows it 3) !roll tests fate 4) !dndduel hunts monsters for XP 5) !party create <name> to team up. Step help: !start char|dice|fight|party|coin — Codex: ${publicBaseUrl}/guide`;
   }

@@ -540,7 +540,7 @@ export async function handleHaggleCommand(
       const have = (await getBalance(broadcasterId, chatter))?.balance ?? 0;
       if (have < need) {
         await sendChatMessages(
-          `@${display} the peddler eyes your purse and snorts — he won't haggle below ${formatCoins(need)}, and you carry ${formatCoins(have)}. Chat while the stream is live to earn copper (!gold).`,
+          `@${display} the peddler eyes your purse and snorts — he won't haggle below ${formatCoins(need)}, and you carry ${formatCoins(have)}. Stick with the guild and coin will find its way to you (!gold).`,
           broadcasterId,
         );
         return true;

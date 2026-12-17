@@ -32,7 +32,7 @@ export const HOWTO_PLAY: HowtoTopic[] = [
     audience: "Everyone",
     summary: "How viewers earn coin, what it buys, and how to check the leaderboard.",
     steps: [
-      `Chat while the stream is live: every minute you chat earns copper. Monster kills drop coin too.`,
+      `Join the stream: coin finds adventurers who take part, and monster kills drop coin too.`,
       `<code>!gold</code> shows your purse and rank; <code>!gold top</code> shows the richest adventurers.`,
       `Spend it: haggle with the peddler (<code>!haggle</code>), buy giveaway tickets (<code>!giveaway enter 3</code>), or gift a friend (<code>!gold give @friend 5sp</code>).`,
       `Feeling bold? <code>!rob @user</code> fights them for 1–9% of the loser's coin, so a failed robbery costs you.`,
