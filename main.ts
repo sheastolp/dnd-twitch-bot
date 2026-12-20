@@ -43,6 +43,8 @@ import { ensureNickname, ensureViewerNameTables, getChannelNicknames, purgeViewe
 import { handleNickCommand } from "./nick.ts";
 import { ensureFirstChatterTables, maybeRemindFirstChatter, purgeFirstChatterData } from "./first_chatter.ts";
 import { ensureAutohuntTables, purgeAutohuntData } from "./autohunt_db.ts";
+import { handleAdventureCommand } from "./adventure.ts";
+import { ensureAdventureTables, purgeAdventureData } from "./adventure_db.ts";
 import { disconnectPointsData, ensurePointsTables, isPointsEnabled, migrateToCopper, purgePointsData, setRobPause } from "./points_db.ts";
 import { ensureAutoBanTables, handleAutoBanCommand, maybeAutoBan, purgeAutoBanData } from "./autoban.ts";
 import { ensureAutoModTables, handleAutoModCommand, maybeAutoMod, purgeAutoModData } from "./automod.ts";
@@ -185,6 +187,7 @@ const SCHEMA_FUNCTIONS: Array<() => Promise<unknown>> = [
   ensureOffstreamTables,
   ensureReplyPageTables,
   ensureAutohuntTables,
+  ensureAdventureTables,
   ensureRedemptionTables,
   ensureHuntCooldownTables,
   ensureWildShapeTables,
@@ -654,6 +657,7 @@ async function handleNotification(body: any): Promise<Response | void> {
     }
     await sendChatMessage(`@${display} GuildScribe is disconnecting from this channel${purge ? " and purging its stored guild data" : ""}.`, broadcasterId);
     await purgeAutohuntData(broadcasterId); // hunts stop with the bot, purge or not
+    await purgeAdventureData(broadcasterId); // and so do adventures
     await purgeHuntCooldownData(broadcasterId, purge);
     await purgeWildShapeData(broadcasterId);
     await purgeRaidData(broadcasterId, purge);
@@ -926,6 +930,7 @@ async function handleNotification(body: any): Promise<Response | void> {
   if (await handleNickCommand(chatMessage, chatter, display, broadcasterId, isModerator)) return new Response("OK");
   if (await handleBoonCommand(chatMessage, chatter, display, broadcasterId, isModerator)) return new Response("OK");
   if (await handleAutohuntCommand(chatMessage, chatter, display, broadcasterId)) return new Response("OK");
+  if (await handleAdventureCommand(chatMessage, chatter, display, broadcasterId)) return new Response("OK");
   // Hunt and Hoard (hoard.ts), under "Monster hunts": its words fall through when
   // it's off or the channel has its own custom command of the same name.
   if (await handleHoardCommand(chatMessage, chatter, display, broadcasterId)) return new Response("OK");

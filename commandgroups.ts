@@ -115,6 +115,7 @@ export const COMMAND_GROUPS: Record<string, CommandGroup> = {
   partyduels: { section: "Arena, wilds & the company", label: "Party duels (!dndduel party)", commands: [], parent: "combat" },
   partyhunts: { section: "Arena, wilds & the company", label: "Party hunts (!dndduel party hunt)", commands: [], parent: "combat" },
   autohunt: { section: "Arena, wilds & the company", label: "Autohunt (!autohunt)", commands: ["autohunt", "autohuntstatus", "autohuntstop"], parent: "combat" },
+  adventure: { section: "Arena, wilds & the company", label: "Adventures (!adventure — a short quest your hero plays on its own)", commands: ["adventure"], parent: "combat" },
   huntcooldown: { section: "Arena, wilds & the company", label: "Hunting cooldown (!huntcooldown)", commands: ["huntcooldown", "huntcd"], parent: "combat" },
   raid: { section: "Arena, wilds & the company", label: "Raid quest (!rally)", commands: ["raid"], parent: "combat" },
   bestiary: { section: "Arena, wilds & the company", label: "Bestiary (!bestiary — huntable monsters & what they've learned)", commands: ["bestiary"], parent: "combat" },

@@ -177,7 +177,7 @@ GuildScribe runs as a normal Deno process on the Yoga laptop, alongside Undercov
 
 In short:
 
-1. `deno task start` runs **server.ts**: the web side on `127.0.0.1:8801` plus the merchant, timed-message, autohunt and watchtime jobs every 5 minutes (change with `MERCHANT_CRON_MINUTES`, `TIMEDMESSAGES_CRON_MINUTES`, `AUTOHUNT_CRON_MINUTES`, `WATCHTIME_CRON_MINUTES`).
+1. `deno task start` runs **server.ts**: the web side on `127.0.0.1:8801` plus the merchant, timed-message, autohunt and watchtime jobs every 5 minutes (change with `MERCHANT_CRON_MINUTES`, `TIMEDMESSAGES_CRON_MINUTES`, `AUTOHUNT_CRON_MINUTES`, `WATCHTIME_CRON_MINUTES`), and the `!adventure` job every minute (`ADVENTURE_CRON_MINUTES`).
 2. Settings come from environment variables, kept on the laptop in `/etc/tavernworks/guildscribe.env` (see `.env.example`).
 3. Pushing to `main` deploys: the laptop checks GitHub every few minutes, pulls, and restarts the service.
 4. Data is the SQLite file at `DB_PATH`. `deno task import-db --file <export.sqlite>` brings in a copy of an existing database once.
@@ -410,6 +410,10 @@ Every adventurer keeps exactly one active character and one saved backup per cha
 | `!autohunt [duration]` | **Timed solo hunt** — your saved hero fights a level-scaled monster about every 5 minutes (same dice engine, XP and loot as `!dndduel`). Duration is `20m`, `1h` / `1hr` / `2hrs` / `1.5 hours`, `1hr 30min` or a bare number of minutes (spaces fine); default 15m, allowed 10m–2h. Bouts are settled in batches with one chat report each time. `!auto hunt` (with a space, or `!auto-hunt`) works the same everywhere, `status`/`stop` included |
 | `!autohunt status` / `!autohuntstatus` | Progress so far (settles anything already due) |
 | `!autohunt stop` / `!autohuntstop` | Recall the hero early and post the trip total |
+| `!adventure` | **Text adventure** (`adventure.ts`, story content in `adventure_data.ts`): your saved hero sets out on a random 5-chapter quest that plays itself — a chapter every ~3 minutes (`ADVENTURE_CHAPTER_MINUTES`), each an ability check (d20 + ability modifier + proficiency vs DC 12, 14 for the finale, +1 per 4 levels) posted as one chat update that also announces the next scene. A failed check costs a ❤️ (a natural 1 costs two; three to start), and running out ends the quest early. Each passed check pays level-appropriate XP and loot like a monster kill (nothing offline, coin only with gold on); the finale and natural 20s pay more. Chapters resolve from the adventure cron (`adventure_cron.ts`, every minute, live channels only, so it pauses offline) or the hero's own `!adventure` command, claimed atomically. 10-minute rest between adventures (`ADVENTURE_COOLDOWN_MINUTES`), up to 10 heroes at once per channel (`ADVENTURE_MAX_ACTIVE`). Dashboard switch: *Adventures* (follows *combat*). While one is running, bare `!adventure` shows its status |
+| `!adventure 1` / `!adventure 2` | Choose how your hero tackles the next scene (each update lists the two approaches and the ability each uses). Optional — otherwise the hero takes the one its best stat fits |
+| `!adventure status` | The quest, chapters done, hearts, checks passed, rewards so far and the next scene's choices; after it ends, how the last one went and the rest time left |
+| `!adventure stop` | Head home early, keeping everything earned |
 | `!huntcooldown` / `!huntcd` | Show the channel's hunting cooldown and your own remaining wait (anyone) |
 | `!huntcooldown <time\|off>` | **Mod/broadcaster:** set the cooldown — `90`, `90s`, `5m`, `1m30s`, `1h`, or `off`/`0`; max 1 hour |
 | `!rally` | **Raid quest** — sound the war horn against this stream's raid boss, or join the open muster. Needs a saved hero; up to 9 raiders, the party charges a minute after the horn (or when full) |

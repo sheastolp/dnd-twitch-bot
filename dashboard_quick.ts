@@ -55,9 +55,9 @@ export const QUICK_BUNDLES: QuickBundle[] = [
   },
   {
     key: "fighting", icon: "⚔️", name: "Fighting & hunts",
-    what: "Viewers duel each other or hunt monsters with !dndduel or !hunt, form parties, and send heroes on timed !autohunt trips. A shared bounty board pays for kills (!bounties), and a stall sells gear (!shop). Fights play out on their own and post one summary.",
+    what: "Viewers duel each other or hunt monsters with !dndduel or !hunt, form parties, and send heroes on timed !autohunt trips or !adventure quests. A shared bounty board pays for kills (!bounties), and a stall sells gear (!shop). Fights play out on their own and post one summary.",
     yourPart: "Nothing.",
-    switches: ["duels", "hunts", "partyduels", "partyhunts", "party", "autohunt", "huntcooldown", "bestiary", "turn"],
+    switches: ["duels", "hunts", "partyduels", "partyhunts", "party", "autohunt", "adventure", "huntcooldown", "bestiary", "turn"],
     needs: ["characters"],
   },
   {
