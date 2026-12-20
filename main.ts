@@ -20,7 +20,7 @@ import { handlePointsCommand, maybeAwardChatPoints } from "./points.ts";
 import { handleRobCommand } from "./rob.ts";
 import { handleBribeCommand } from "./bribe.ts";
 import { gambleWaiting, handleGambleCommand, handleGamblePick } from "./gamble.ts";
-import { handleSilenceCommand } from "./silence.ts";
+import { handleModSilenceCommand, handleSilenceCommand } from "./silence.ts";
 import { handlePeddlerAssault } from "./peddler_guard.ts";
 import { defer, ensureWhisperTables, runRequestScope, setReplyInitiator, setWhisperReplies } from "./whisper.ts";
 import { handleWhisperAllCommand, handleWhisperMeCommand, wantsWhisperReplies } from "./whisperme.ts";
@@ -824,6 +824,10 @@ async function handleNotification(body: any): Promise<Response | void> {
       })
     ) return new Response("OK");
   } catch (e) { await recordMonitorEvent("first_chatter_error", String(e)); }
+
+  // !silence <time> @user — a mod's free timeout (silence.ts). Ahead of the
+  // command-group gate so it works with gold and the paid !silence switched off.
+  if (await handleModSilenceCommand(chatMessage, chatter, display, broadcasterId, isModerator)) return new Response("OK");
 
   if (chatMessage.startsWith("!")) {
     // Throttle non-mod command spam before it reaches any handler or the DB.
