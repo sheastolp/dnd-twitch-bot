@@ -115,6 +115,8 @@ export const OPTIONS: OptionDef[] = [
   // Swear jar
   { key: "jar.cost", bundle: "jar", label: "Fine per swear (copper)", kind: "number", int: true,
     def: env("SWEAR_COST_COPPER", 2, 1, 1_000_000), min: 1, max: 1000, suggest: ["1", "2", "5", "10"] },
+  { key: "jar.fine", bundle: "jar", label: "Fine for !fine (copper)", help: "What a plain !fine takes from the streamer's gold into the jar (100 cp = 1 gp). 0 = the same as one swear. Mods can also fine any amount once with !fine <amount>, and set this in chat with !fine set <amount>.", kind: "number", int: true,
+    def: 0, min: 0, max: 100_000, suggest: ["0", "10", "50", "100"] },
   // Shot counter (shots.ts) — dashboard only, no chat command changes it.
   { key: "shots.word", bundle: "shots", label: "What's being counted", help: "One word, singular. The commands follow it (drink → !drink adds one, !drinks shows the count), and chat and the overlay say e.g. \"3 drinks\".", kind: "word",
     def: "shot", validate: (w) => shotWordProblem(w), suggest: ["shot", "drink", "sip", "beer", "chug"] },

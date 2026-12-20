@@ -13,7 +13,10 @@
 //   !jar giveaway        give the WHOLE jar to a random recent chatter (mod
 //                        only, at most once every 7 days per channel)
 //   !jar giveaway @user  same, but the mod picks the winner (shares the cooldown)
-//   !fine                fine the streamer one swear word (anyone)
+//   !fine                fine the streamer the channel's set fine (anyone):
+//                        option jar.fine, or one swear's worth when unset
+//   !fine <amount>       fine the streamer that much, once (mod only)
+//   !fine set <amount>   change the set fine (mod only); !fine set default resets it
 //
 // !jar and !fine deliberately have NO cooldown (main.ts exempts them from the
 // per-user command rate limit).
@@ -42,7 +45,7 @@ import { pick } from "./utils.ts";
 import { formatCoins, MAX_COPPER, parseCoins } from "./coins.ts";
 import { adjustBalance, getBalance, isPointsEnabled, trySpend } from "./points_db.ts";
 import { getBroadcaster } from "./db.ts";
-import { optNum } from "./channel_options.ts";
+import { forgetOptionCache, optionDef, optNum, setOptionValue } from "./channel_options.ts";
 
 /** Copper charged per swear word. */
 export const SWEAR_COST_COPPER = Math.min(
@@ -492,7 +495,7 @@ export async function handleJarCommand(
   if (!m) return false;
   const args = (m[2] ?? "").trim();
 
-  if (m[1].toLowerCase() === "fine") return await handleFine(display, broadcasterId);
+  if (m[1].toLowerCase() === "fine") return await handleFine(args, display, broadcasterId, isModerator);
 
   const give = args.match(/^giveaway(?:\s+@?([a-z0-9_]{1,25}))?$/i);
   if (give) return await handleGiveaway(chatter, display, broadcasterId, isModerator, give[1]?.toLowerCase());
@@ -529,7 +532,7 @@ export async function handleJarCommand(
   }
   if (!adj || amount === null || amount <= 0) {
     await sendChatMessage(
-      `@${display} Usage: !jar (see the total) | !jar +8 (add 8 cp) | !jar +8 @user (mod: fine them 8 cp) | !jar -8 (mod only) | !jar giveaway [@user] (mod only) | !jar words / !jar forget <word> (mod: learned words) | !fine (fine the streamer). Units work too: 5sp, 1gp.`,
+      `@${display} Usage: !jar (see the total) | !jar +8 (add 8 cp) | !jar +8 @user (mod: fine them 8 cp) | !jar -8 (mod only) | !jar giveaway [@user] (mod only) | !jar words / !jar forget <word> (mod: learned words) | !fine (fine the streamer the set amount) | !fine <amount> / !fine set <amount> (mod). Units work too: 5sp, 1gp.`,
       broadcasterId,
     );
     return true;
@@ -579,23 +582,73 @@ export async function handleJarCommand(
 
 // ── !fine ──
 
-/** Anyone can fine the streamer one swear word's worth (SWEAR_COST_COPPER) of
- * the streamer's gold into the jar. No cooldown. Silent while gold is off. */
-async function handleFine(display: string, broadcasterId: string): Promise<boolean> {
+/** The set fine a plain !fine charges: the jar.fine option, or one swear's
+ * worth (jar.cost) while that is 0/unset. */
+export async function setFineAmount(broadcasterId: string): Promise<number> {
+  return (await optNum(broadcasterId, "jar.fine")) || (await optNum(broadcasterId, "jar.cost"));
+}
+
+/** !fine [amount] / !fine set <amount>: moves coin from the streamer's gold
+ * into the jar. Plain !fine (anyone) charges the set fine; an amount is mod
+ * only and charged once. No cooldown. Silent while gold is off. Text that
+ * isn't an amount ("!fine that was rude") is a plain !fine. */
+async function handleFine(args: string, display: string, broadcasterId: string, isModerator: boolean): Promise<boolean> {
   if (!(await isPointsEnabled(broadcasterId))) return true;
+  const set = args.match(/^set(?:\s+(.+))?$/i);
+  if (set) return await handleFineSet(set[1]?.trim() ?? "", display, broadcasterId, isModerator);
+  const custom = args ? parseCoins(args) : null;
+  if (custom !== null && custom > 0 && !isModerator) {
+    await sendChatMessage(
+      `@${display} only mods can pick the amount — plain !fine fines the streamer ${formatCoins(await setFineAmount(broadcasterId))}.`,
+      broadcasterId,
+    );
+    return true;
+  }
   const row = await getBroadcaster(broadcasterId);
   const login = String(row?.login ?? "").toLowerCase();
   if (!login) return true;
   const streamer = String(row?.display_name || login);
 
+  const amount = custom !== null && custom > 0 ? Math.min(custom, MAX_COPPER) : await setFineAmount(broadcasterId);
   const bal = await getBalance(broadcasterId, login);
-  const pay = Math.min(await optNum(broadcasterId, "jar.cost"), bal?.balance ?? 0);
+  const pay = Math.min(amount, bal?.balance ?? 0);
   if (pay <= 0 || !(await trySpend(broadcasterId, login, pay))) {
     await sendChatMessage(`🫙 @${display} ${streamer} has no coin to put in the swear jar.`, broadcasterId);
     return true;
   }
   const total = await adjustJar(broadcasterId, pay);
   await sendChatMessage(pick(FINE_LINES)(display, streamer, formatCoins(pay), formatCoins(total)), broadcasterId);
+  return true;
+}
+
+/** !fine set <amount|default> (mod only): the set fine plain !fine charges. */
+async function handleFineSet(raw: string, display: string, broadcasterId: string, isModerator: boolean): Promise<boolean> {
+  const say = (t: string) => sendChatMessage(`@${display} ${t}`, broadcasterId);
+  if (!isModerator) {
+    await say(`only mods can change the fine. !fine fines the streamer ${formatCoins(await setFineAmount(broadcasterId))}.`);
+    return true;
+  }
+  if (!raw) {
+    await say(`!fine fines the streamer ${formatCoins(await setFineAmount(broadcasterId))}. Change it with !fine set <amount> (e.g. 5sp, 1gp) or !fine set default (one swear's worth).`);
+    return true;
+  }
+  const max = optionDef("jar.fine")!.max!;
+  let value: number | null;
+  if (/^(default|reset|off|0)$/i.test(raw)) value = null;
+  else {
+    value = parseCoins(raw);
+    if (value === null || value <= 0) {
+      await say(`I can't read "${raw}" as an amount — try !fine set 10, !fine set 5sp or !fine set 1gp.`);
+      return true;
+    }
+    if (value > max) {
+      await say(`the set fine can be at most ${formatCoins(max)}. For a bigger one-off, use !fine <amount>.`);
+      return true;
+    }
+  }
+  await setOptionValue(broadcasterId, "jar.fine", value === null ? null : String(value));
+  forgetOptionCache(broadcasterId);
+  await say(`🫙 !fine now fines the streamer ${formatCoins(await setFineAmount(broadcasterId))}${value === null ? " (one swear's worth)" : ""}.`);
   return true;
 }
 
