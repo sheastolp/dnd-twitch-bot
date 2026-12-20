@@ -2,7 +2,7 @@
 
 import { applyNicknames, getChannelNicknames, limitNameAppearances, lookupViewerNames, shortenNames } from "./mentions.ts";
 import { MAX_LOOKUP_MESSAGE_LENGTH } from "./data.ts";
-import { splitChatMessage } from "./utils.ts";
+import { mentionAfterHealth, splitChatMessage } from "./utils.ts";
 import { claimWhisperNotice, defer, forgetWhisperIntro, getBotUserToken, getReplyInitiator, LONG_REPLY_PARTS, replySummary, sendWhisperParts, setWhisperReplies, WHISPER_MAX, whisperIntroNeeded, whisperMode } from "./whisper.ts";
 import { saveReplyPage } from "./replypages.ts";
 import { recordMonitorEvent, sqlite } from "./db.ts";
@@ -317,7 +317,7 @@ export async function sendChatMessages(
   if (opts?.names?.length) {
     // Battle logs: bare names -> one whole word of the display name ("Stoned").
     displays = await lookupViewerNames(broadcasterId, opts.names).catch(() => new Map<string, string>()); // fall back to the text's own names
-    const lead = text.match(/^(?:[^\w@]*)@([A-Za-z0-9_]{1,25})\b/)?.[1];
+    const lead = text.match(/^(?:[^\w@]*|(?:❤️|🖤)[^·]*· )@([A-Za-z0-9_]{1,25})\b/u)?.[1];
     if (lead) displays.set(lead.toLowerCase(), lead);
     text = shortenNames(text, opts.names, displays, nicks);
   }
@@ -361,7 +361,7 @@ async function summarizeLongReply(
   const found = getReplyInitiator();
   const initiator = found?.broadcasterId === broadcasterId ? found : undefined;
   let line = summary
-    ? (initiator ? `@${initiator.display} ${summary}` : summary)
+    ? (initiator ? mentionAfterHealth(summary, initiator.display) : summary)
     : replySummary(initiator?.display, text);
   // Keep a link the reply exists to deliver (!guide, !dashboard, map pages…)
   // even when the summary is cut before it.

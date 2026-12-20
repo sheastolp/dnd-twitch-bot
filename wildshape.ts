@@ -23,6 +23,7 @@
 import { getCharacter } from "./db.ts";
 import { sqlite } from "./sqlite.ts";
 import { sendChatMessages } from "./twitch.ts";
+import { HEALTH_SEP, mentionAfterHealth } from "./utils.ts";
 import type { Character } from "./types.ts";
 import {
   type Beast,
@@ -339,12 +340,14 @@ export async function handleWildShapeCommand(
   s.fight = JSON.stringify(fightForm(c as Character, beast, s.circle));
   await saveState(broadcasterId, chatter, s);
 
-  await say(
+  await sendChatMessages(mentionAfterHealth(
+    `❤️ HP ${c.hpCurrent}/${c.hpMax} + ${stats.tempHp} temp${HEALTH_SEP}` +
     `${ended}🐾 ${from ? `from ${from} form, ` : ""}you take the shape of a ${beast.name} for ${limits.hours} h — ` +
-      `${stats.tempHp} temp HP over your ${c.hpCurrent}/${c.hpMax} HP, AC ${stats.ac}, Speed ${stats.speed || "0 ft."}, ` +
+      `AC ${stats.ac}, Speed ${stats.speed || "0 ft."}, ` +
       `${stats.actions.filter((a) => !a.includes(": ")).join("; ")}. ` +
       `${usesText()} left${resurgence}.${known ? "" : ` Form learned (${s.known.length}/${limits.known}).`} ` +
       `Full stats: !wildshape info ${beast.name.toLowerCase()}`,
-  );
+    display,
+  ), broadcasterId);
   return true;
 }

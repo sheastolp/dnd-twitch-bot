@@ -13,7 +13,7 @@ import { lookup5e, formatSpellSections, formatLookup, formatMonsterBrief } from 
 import { maybeLearnFromLookup } from "./bestiary.ts";
 import { env, sendChatMessage, sendChatMessages, sendSpellSections, getShoutoutProfile } from "./twitch.ts";
 import { setWhisperReplies } from "./whisper.ts";
-import { heroTitle, formatStatLine, resolveCheckWithDc, modifier, logRowText, type CheckKind } from "./utils.ts";
+import { HEALTH_SEP, statHealth, heroTitle, formatStatLine, resolveCheckWithDc, modifier, logRowText, type CheckKind } from "./utils.ts";
 import { PLAIN_SAVE, recordSavingThrow, getSavingThrowTally, resetSavingThrowTally, savingThrowTallyText } from "./savingthrows.ts";
 import { rollDice, rollSaveContest } from "./dice.ts";
 import { getBossSaves } from "./boss_saves.ts";
@@ -486,7 +486,7 @@ export async function handleBuiltinChatCommand(ctx: {
         const c = generateCharacter(targetUser);
         await saveCharacter(c, broadcasterId);
         await sendChatMessage(
-          `@${display} created a level 1 ${heroTitle(c)}! ${formatStatLine(c)} — ${baseUrl}/?user=${targetUser}&channel=${broadcasterId}`,
+          `${statHealth(c)}${HEALTH_SEP}@${display} created a level 1 ${heroTitle(c)}! ${formatStatLine(c, false)} — ${baseUrl}/?user=${targetUser}&channel=${broadcasterId}`,
           broadcasterId,
         );
       }
@@ -498,7 +498,7 @@ export async function handleBuiltinChatCommand(ctx: {
     if (c) {
       const label = targetUser === chatter ? "" : `@${targetUser} `;
       await sendChatMessage(
-        `@${display} ${label}${c.wow ? `${c.wow.faction === "Horde" ? "🐺" : "🦁"} ${c.wow.faction} ` : ""}${heroTitle(c)}${c.wow ? ` (5e ${c.cls})` : ""} — ${formatStatLine(c)}${c.items?.length ? ` | 🎒 ${c.items.length} gear (!gear)` : ""}${adventureCharNote(await adventureSheet(broadcasterId, targetUser))} — ${baseUrl}/?user=${targetUser}&channel=${broadcasterId}`,
+        `${statHealth(c)}${HEALTH_SEP}@${display} ${label}${c.wow ? `${c.wow.faction === "Horde" ? "🐺" : "🦁"} ${c.wow.faction} ` : ""}${heroTitle(c)}${c.wow ? ` (5e ${c.cls})` : ""} — ${formatStatLine(c, false)}${c.items?.length ? ` | 🎒 ${c.items.length} gear (!gear)` : ""}${adventureCharNote(await adventureSheet(broadcasterId, targetUser))} — ${baseUrl}/?user=${targetUser}&channel=${broadcasterId}`,
         broadcasterId,
       );
     } else {
@@ -545,7 +545,7 @@ export async function handleBuiltinChatCommand(ctx: {
       const c = await adjustHp(chatter, delta, broadcasterId);
       await sendChatMessage(
         c
-          ? `@${display} HP: ${c.hpCurrent}/${c.hpMax}`
+          ? `${statHealth(c)}${HEALTH_SEP}@${display}`
           : `@${display} you don't have a character yet — try !createchar`,
         broadcasterId,
       );
@@ -561,7 +561,7 @@ export async function handleBuiltinChatCommand(ctx: {
     const c = await loadBackup(chatter, broadcasterId);
     await sendChatMessage(
       c
-        ? `@${display} character loaded! ${formatStatLine(c)} — ${baseUrl}/?user=${chatter}&channel=${broadcasterId}`
+        ? `${statHealth(c)}${HEALTH_SEP}@${display} character loaded! ${formatStatLine(c, false)} — ${baseUrl}/?user=${chatter}&channel=${broadcasterId}`
         : `@${display} no saved backup found — try !savechar first`,
       broadcasterId,
     );

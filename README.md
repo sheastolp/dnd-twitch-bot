@@ -287,6 +287,8 @@ If the frontend calls a different server, change `EBS` at the top of `extension/
 
 ## Chat commands (full index)
 
+**Remaining health goes first.** Every reply that reports remaining health (HP after a fight, hunt, duel, raid or faction war, a raid boss's HP, `!hp`, `!char`, level changes, adventure ❤️ hearts, autohunt reports) opens with it: `❤️ HP left: Mira 12/20, Goblin 0/7 · @Mira …`. The health part comes before any @mention, and is kept first when a long reply is cut down to its one-message summary (`healthFirst` / `mentionAfterHealth` in `utils.ts`; tests: `health_first_test.ts`).
+
 ### Guild hall & help
 | Command | Description |
 |---------|-------------|

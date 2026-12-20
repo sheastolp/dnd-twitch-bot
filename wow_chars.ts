@@ -22,7 +22,7 @@ import type { Ability, Character } from "./types.ts";
 import { classes } from "./data.ts";
 import { clearCreationSession, getCharacter, getCreationSession, saveCharacter, saveCreationSession } from "./db.ts";
 import { sendChatMessage } from "./twitch.ts";
-import { formatRaceName, formatStatLine, heroTitle, modifier, pick, rollStat } from "./utils.ts";
+import { formatRaceName, formatStatLine, HEALTH_SEP, heroTitle, mentionAfterHealth, modifier, pick, rollStat, statHealth } from "./utils.ts";
 import {
   FACTION_ICON,
   factionHint,
@@ -157,8 +157,8 @@ function classTable(): string {
 
 /** "🐺 Lok'tar ogar! Saved your level 1 Orc Warrior — <stats>. …" */
 function savedText(c: Character, username: string, broadcasterId: string, baseUrl: string, how: string): string {
-  return `${FACTION_ICON[c.wow!.faction]} ${c.wow!.faction === "Horde" ? "Lok'tar ogar!" : "For the Alliance!"} ` +
-    `${how.charAt(0).toUpperCase() + how.slice(1)} your level 1 ${heroTitle(c)} (fights as a 5e ${c.cls}) — ${formatStatLine(c)}. ` +
+  return `${statHealth(c)}${HEALTH_SEP}${FACTION_ICON[c.wow!.faction]} ${c.wow!.faction === "Horde" ? "Lok'tar ogar!" : "For the Alliance!"} ` +
+    `${how.charAt(0).toUpperCase() + how.slice(1)} your level 1 ${heroTitle(c)} (fights as a 5e ${c.cls}) — ${formatStatLine(c, false)}. ` +
     `Duel, !hunt and raid like any adventurer. ${baseUrl}/?user=${username}&channel=${broadcasterId}`;
 }
 
@@ -263,7 +263,7 @@ export async function handleWowCharCommand(
         const c = buildWowCharacter(username, { faction: race.faction, race: race.name, cls: s.cls }, rollSix());
         await saveCharacter(c, broadcasterId);
         await clearCreationSession(username, broadcasterId);
-        await say(savedText(c, username, broadcasterId, baseUrl, "rolled and saved"));
+        await sendChatMessage(mentionAfterHealth(savedText(c, username, broadcasterId, baseUrl, "rolled and saved"), display), broadcasterId);
         return true;
       }
     } else if (arg) {
@@ -325,7 +325,7 @@ export async function handleWowCharCommand(
       const c = buildWowCharacter(username, { faction: s.background, race: s.race, cls: s.cls }, s.scores);
       await saveCharacter(c, broadcasterId);
       await clearCreationSession(username, broadcasterId);
-      await say(savedText(c, username, broadcasterId, baseUrl, "saved"));
+      await sendChatMessage(mentionAfterHealth(savedText(c, username, broadcasterId, baseUrl, "saved"), display), broadcasterId);
       return true;
     } else if (a === "no" || a === "n") {
       await clearCreationSession(username, broadcasterId);

@@ -14,14 +14,17 @@ import { awardMonsterXp } from "./characters.ts";
 import { awardMonsterLoot, lootSummary, soloLootNote } from "./loot.ts";
 import { wowLootNote } from "./wow_loot.ts";
 import { fightSummary, hpLeft } from "./whisper.ts";
+import { healthFirst, HEALTH_SEP, mentionAfterHealth } from "./utils.ts";
 import { claimHunt } from "./huntcooldown.ts";
 import { withArticle, forfeitIfIdleMonsterDuel } from "./combat_shared.ts";
 import { creditBounty } from "./hoard.ts";
 
-export async function monsterDuelText(d: any) {
-  return `${d.player} vs ${d.monster_name} (CR ${d.monster_cr}) — Player HP ${
-    d.player_hp ?? "?"
-  }; Monster HP ${d.monster_hp}/${d.monster_hp_max}; AC ${d.monster_ac}; turn: ${d.current_turn}.`;
+/** A classic monster duel's state, health first: "❤️ you 14 HP, Goblin 3/7 HP · <result> mira vs Goblin (CR 1/4), AC 15; turn: player." */
+export async function monsterDuelText(d: any, result = "") {
+  return healthFirst(
+    `❤️ you ${d.player_hp ?? "?"} HP, ${d.monster_name} ${Math.max(0, Number(d.monster_hp))}/${d.monster_hp_max} HP`,
+    `${result ? `${result} ` : ""}${d.player} vs ${d.monster_name} (CR ${d.monster_cr}), AC ${d.monster_ac}; turn: ${d.current_turn}.`,
+  );
 }
 
 export async function handleMonsterDuelCommand(
@@ -107,7 +110,7 @@ export async function handleMonsterDuelCommand(
     }
     if (normalized.endsWith("status")) {
       await sendChatMessage(
-        `@${display} ${await monsterDuelText(active)}`,
+        mentionAfterHealth(await monsterDuelText(active), display),
         broadcasterId,
       );
       return true;
@@ -133,7 +136,7 @@ export async function handleMonsterDuelCommand(
   ) {
     if (active && active.player === username) {
       await sendChatMessage(
-        `@${display} ${await monsterDuelText(active)} Use !dndduel attack.`,
+        mentionAfterHealth(`${await monsterDuelText(active)} Use !dndduel attack.`, display),
         broadcasterId,
       );
       return true;
@@ -177,9 +180,13 @@ export async function handleMonsterDuelCommand(
       ],
     );
     await sendChatMessage(
-      `@${display} classic monster fight! ${monster.name} (CR ${monster.cr}${tierTag(monster.tier)}) AC ${monster.ac}, HP ${monster.hp}. Your HP: ${c.hpMax}. ${
-        placeText(monster.place) || duelNarration("challenge")
-      } Use !dndduel attack.`,
+      mentionAfterHealth(
+        healthFirst(
+          `❤️ you ${c.hpMax}/${c.hpMax} HP, ${monster.name} ${monster.hp}/${monster.hp} HP`,
+          `classic monster fight! ${monster.name} (CR ${monster.cr}${tierTag(monster.tier)}) AC ${monster.ac}. ${placeText(monster.place) || duelNarration("challenge")} Use !dndduel attack.`,
+        ),
+        display,
+      ),
       broadcasterId,
     );
     return true;
@@ -230,7 +237,7 @@ export async function handleMonsterDuelCommand(
       bountyNote = await creditBounty(broadcasterId, username, monster.name);
     }
     const shownLog = battle.render();
-    const msg =
+    const msg = `❤️ HP left: you ${Math.max(0, playerHp)}/${c.hpMax}, ${monster.name} ${Math.max(0, monsterHp)}/${monster.hp}${HEALTH_SEP}` +
       `@${display} the D20 of Fate summons ${withArticle(monster.name)} (CR ${monster.cr}${tierTag(monster.tier)}, AC ${monster.ac}, HP ${monster.hp})! ${
         placeText(monster.place) || duelNarration("challenge")
       } Auto-resolved in ${battle.roundCount} round${
@@ -241,7 +248,7 @@ export async function handleMonsterDuelCommand(
             duelNarration("victory")
           }${xpNote}${lootNote}${bountyNote}`
           : `${monster.name} wins. ${duelNarration("defeat")}`
-      } Final HP: you ${playerHp}/${c.hpMax}, ${monster.name} ${monsterHp}/${monster.hp}.${learnNote}`;
+      }${learnNote}`;
     await sendChatMessages(
       msg,
       broadcasterId,
@@ -320,9 +327,13 @@ export async function handleMonsterDuelCommand(
       ) + await wowLootNote(broadcasterId, username, String(active.monster_name), String(active.monster_cr ?? "1"));
       const bountyNote = await creditBounty(broadcasterId, username, String(active.monster_name));
       await sendChatMessage(
-        `@${display} ${playerResult} ${active.monster_name} is defeated! ${
-          duelNarration("victory")
-        }${xpNote}${lootNote}${bountyNote}${learnNote}`,
+        mentionAfterHealth(
+          healthFirst(
+            `❤️ you ${active.player_hp ?? "?"}/${player.hpMax} HP, ${active.monster_name} 0/${active.monster_hp_max} HP`,
+            `${playerResult} ${active.monster_name} is defeated! ${duelNarration("victory")}${xpNote}${lootNote}${bountyNote}${learnNote}`,
+          ),
+          display,
+        ),
         broadcasterId,
       );
       return true;
@@ -339,9 +350,13 @@ export async function handleMonsterDuelCommand(
       const learnNote = await recordMonsterOutcome(broadcasterId, String(active.monster_name), false, player.level);
       await recordBattle(broadcasterId, { kind: "hunt", side: display, foe: String(active.monster_name), outcome: "loss" });
       await sendChatMessages(
-        `@${display} ${playerResult} ${monsterResult} ${
-          duelNarration("defeat")
-        } ${active.monster_name} wins this encounter.${learnNote}`,
+        mentionAfterHealth(
+          healthFirst(
+            `❤️ you 0/${player.hpMax} HP, ${active.monster_name} ${Math.max(0, Number(active.monster_hp))}/${active.monster_hp_max} HP`,
+            `${playerResult} ${monsterResult} ${duelNarration("defeat")} ${active.monster_name} wins this encounter.${learnNote}`,
+          ),
+          display,
+        ),
         broadcasterId,
       );
     } else {
@@ -350,10 +365,7 @@ export async function handleMonsterDuelCommand(
         [nextPlayerHp, active.monster_hp, "player", Date.now(), broadcasterId],
       );
       await sendChatMessages(
-        `@${display} ${playerResult} ${monsterResult} ${await monsterDuelText({
-          ...active,
-          player_hp: nextPlayerHp,
-        })}`,
+        mentionAfterHealth(await monsterDuelText({ ...active, player_hp: nextPlayerHp }, `${playerResult} ${monsterResult}`), display),
         broadcasterId,
       );
     }

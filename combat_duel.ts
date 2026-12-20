@@ -8,6 +8,7 @@ import { duelNarration } from "./narration.ts";
 import { getCharacter, getDuel, sqlite } from "./db.ts";
 import { sendChatMessage, sendChatMessages } from "./twitch.ts";
 import { fightSummary, hpLeft } from "./whisper.ts";
+import { healthFirst, mentionAfterHealth } from "./utils.ts";
 import { isChallengeExpired, forfeitIfIdleDuel, duelSummary, recordDuelNaturals, resolvePlayerDuel, strikeD20s } from "./combat_shared.ts";
 import { recordBattle } from "./battle_log.ts";
 
@@ -121,10 +122,10 @@ export async function handleDuelCommand(
     });
     const intro = `@${display} accepted! ${arenaLine("accept")} `;
     await sendChatMessages(
-      intro + result.log,
+      healthFirst(result.hpLine, intro + result.log),
       broadcasterId,
       {
-        detail: intro + result.fullLog,
+        detail: healthFirst(result.hpLine, intro + result.fullLog),
         names: [String(challenge.challenger), username],
         summary: fightSummary({
           fighter: String(challenge.challenger),
@@ -157,7 +158,7 @@ export async function handleDuelCommand(
   if (action === "status" || action === "show") {
     await sendChatMessage(
       active
-        ? `@${display} ${await duelSummary(active)}`
+        ? mentionAfterHealth(await duelSummary(active), display)
         : `@${display} no active duel. Challenge someone with !dndduel @username.`,
       broadcasterId,
     );
@@ -216,10 +217,9 @@ export async function handleDuelCommand(
       await sqlite.execute("DELETE FROM duels WHERE broadcaster_id = ?", [
         broadcasterId,
       ]);
+      const health = `❤️ ${username} ${Math.max(0, Number(active[mine]))}/${attacker.hpMax} HP, ${targetName} ${Math.max(0, foe.hp)}/${target.hpMax} HP`;
       await sendChatMessage(
-        `@${display} ${result} ${winner} wins the duel! ${
-          duelNarration("victory")
-        }`,
+        mentionAfterHealth(healthFirst(health, `${result} ${winner} wins the duel! ${duelNarration("victory")}`), display),
         broadcasterId,
       );
     } else {
@@ -235,7 +235,7 @@ export async function handleDuelCommand(
         ],
       );
       await sendChatMessages(
-        `@${display} ${result} ${await duelSummary(active)}`,
+        mentionAfterHealth(await duelSummary(active, result), display),
         broadcasterId,
       );
     }

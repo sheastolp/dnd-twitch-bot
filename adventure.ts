@@ -51,7 +51,7 @@ import { creditBounty } from "./hoard.ts";
 import { stampHunt } from "./huntcooldown.ts";
 import { handleAutohuntCommand } from "./autohunt.ts";
 import { forgetOptionCache, formatValue, optionDef, optNum, parseOptionInput, setOptionValue } from "./channel_options.ts";
-import { attackAbility, modifier } from "./utils.ts";
+import { attackAbility, healthFirst, HEALTH_SEP, modifier } from "./utils.ts";
 import type { Ability, Character } from "./types.ts";
 import { type Approach, CHAPTERS, type CheckAbility, FINALES, type Quest, QUESTS, type Scene, SCENES } from "./adventure_data.ts";
 import {
@@ -492,8 +492,8 @@ export async function settleAdventure(
   else if (ended === "stopped") tail = `🏠 ${who} heads home from "${quest.title}" after ${s.chapter}/${CHAPTERS} chapters: ${totals}.`;
   else {
     const hero = party[0]?.hero ?? (await loadHero(username, bid));
-    tail = `${hearts(s.grit, s.max_grit)}${level}` + (hero ? ` ${nextUpText(hero, plan, s.chapter, name, s.next_at - now)}` : "");
-    briefTail = `${hearts(s.grit, s.max_grit)}${level}` + (hero ? ` ${nextUpText(hero, plan, s.chapter, name, s.next_at - now, true)}` : "");
+    tail = level + (hero ? ` ${nextUpText(hero, plan, s.chapter, name, s.next_at - now)}` : "");
+    briefTail = level + (hero ? ` ${nextUpText(hero, plan, s.chapter, name, s.next_at - now, true)}` : "");
   }
   if (ended) {
     const { restMs } = await adventureTimings(bid);
@@ -501,11 +501,13 @@ export async function settleAdventure(
   }
   const tags = many ? roster.slice(1).map((u) => ` @${party.find((m) => m.username === u)?.name ?? u}`).join("") : "";
   const head = `📜 @${name}${tags} `;
-  const squash = (t: string) => t.replace(/\s+/g, " ").trim();
+  // Remaining hearts open the message.
+  const health = hearts(s.grit, s.max_grit);
+  const squash = (t: string) => healthFirst(health, t.replace(/\s+/g, " ").trim());
   let text = squash(`${head}${lines.join(" ")} ${tail}`);
   if (text.length > CHAT_MAX && briefTail) text = squash(`${head}${lines.join(" ")} ${briefTail}`);
   const summary = `${head}${shorts.join(" · ")}${shorts.length ? ". " : ""}${
-    ended ? tail : `${hearts(s.grit, s.max_grit)}${level} Next: chapter ${s.chapter + 1}/${CHAPTERS} resolves in ~${waitText(s.next_at - now)} — !adventure 1 / 2 to choose:`
+    ended ? tail : `${level} Next: chapter ${s.chapter + 1}/${CHAPTERS} resolves in ~${waitText(s.next_at - now)} — !adventure 1 / 2 to choose:`
   }`;
   return { text, summary: squash(summary), done: !!ended };
 }
@@ -590,11 +592,12 @@ export async function handleAdventureCommand(
       const with_ = membership ? ` with ${running.display_name}'s party` : "";
       where = `📜 You're on "${quest.title}"${with_}: chapter ${Math.min(running.chapter + 1, CHAPTERS)}/${CHAPTERS} resolves in ~${
         waitText(running.next_at - now)
-      }, ${hearts(running.grit, running.max_grit)}.`;
+      }.`;
     } else if (own && own.finished_at + timings.restMs > now) where = `📜 Your hero is resting — ready for another adventure in ${waitText(own.finished_at + timings.restMs - now)}.`;
     else where = "📜 Your hero is ready for an adventure.";
     const [core, more] = menuText(timings);
-    await sendChatMessages(`@${display} ${where} ${core}`, broadcasterId, { ai: false });
+    const health = running ? hearts(running.grit, running.max_grit) : "";
+    await sendChatMessages(healthFirst(health, `@${display} ${where} ${core}`), broadcasterId, { ai: false });
     await sendChatMessages(`📜 ${more}`, broadcasterId, { ai: false });
     return true;
   }
@@ -689,19 +692,20 @@ export async function handleAdventureCommand(
     const pick = running.pick ? ` Picked: ${running.pick} (${fill(scene.options[running.pick - 1].label, quest, display)}).` : "";
     const members = party.length > 1 ? ` Party: ${party.map((p) => p.name).join(", ")}.` : "";
     const many = party.length > 1;
-    const head = `📜 "${quest.title}" — ${running.chapter}/${CHAPTERS} chapters done, ${hearts(running.grit, running.max_grit)}, ${running.successes} checks passed, ${
+    const health = hearts(running.grit, running.max_grit);
+    const head = `📜 "${quest.title}" — ${running.chapter}/${CHAPTERS} chapters done, ${running.successes} checks passed, ${
       rewardsText(running.total_xp, running.total_copper, many)
     }.`;
     await sendChatMessages(
-      `@${display} ${head}${members} ${party[0] ? nextUpText(party[0].hero, plan, running.chapter, running.display_name, running.next_at - now) : ""}${pick} Hunting on the road: ${
+      healthFirst(health, `@${display} ${head}${members} ${party[0] ? nextUpText(party[0].hero, plan, running.chapter, running.display_name, running.next_at - now) : ""}${pick} Hunting on the road: ${
         running.hunt ? "on" : "off"
-      }. ${membership ? "!adventure leave" : "!adventure stop"} to head home.`,
+      }. ${membership ? "!adventure leave" : "!adventure stop"} to head home.`),
       broadcasterId,
       {
         ai: false,
-        summary: `@${display} ${head} Chapter ${running.chapter + 1}/${CHAPTERS} (${scene.title}) resolves in ~${waitText(running.next_at - now)}${
+        summary: healthFirst(health, `${head} Chapter ${running.chapter + 1}/${CHAPTERS} (${scene.title}) resolves in ~${waitText(running.next_at - now)}${
           running.pick ? `, you picked ${running.pick}` : ""
-        } — !adventure 1 / 2 until then. The choices:`,
+        } — !adventure 1 / 2 until then. The choices:`),
       },
     );
     return true;
@@ -763,13 +767,14 @@ export async function handleAdventureCommand(
     outcome: "",
     hunt: 1,
   });
-  const intro = `📜 @${display} begins "${quest.title}": ${fill(quest.hook, quest, display)} ${hearts(maxGrit, maxGrit)}`;
+  const health = hearts(maxGrit, maxGrit);
+  const intro = healthFirst(health, `📜 @${display} begins "${quest.title}": ${fill(quest.hook, quest, display)}`);
   const pace = `${CHAPTERS} chapters, each resolves after ${waitText(timings.chapterMs)}, with a monster on the road each one (!adventure hunt off to skip).`;
   let next = nextUpText(c, plan, 0, display, timings.chapterMs);
   if (`${intro} ${next}`.length > CHAT_MAX) next = nextUpText(c, plan, 0, display, timings.chapterMs, true);
   await sendChatMessages(`${intro} ${next}`, broadcasterId, {
     ai: false,
-    summary: `📜 @${display} begins "${quest.title}"! ${hearts(maxGrit, maxGrit)} ${pace} Chapter 1 resolves in ~${waitText(timings.chapterMs)} — !adventure 1 / 2 to choose:`,
+    summary: `${health}${HEALTH_SEP}📜 @${display} begins "${quest.title}"! ${pace} Chapter 1 resolves in ~${waitText(timings.chapterMs)} — !adventure 1 / 2 to choose:`,
   });
   return true;
 }
@@ -830,7 +835,7 @@ async function join(user: string, display: string, running: AdventureSession | n
   const s = (await getAdventure(broadcasterId, leader)) ?? theirs;
   const quest = QUESTS[parsePlan(s.plan).quest];
   await sendChatMessages(
-    `🤝 @${display} joins ${s.display_name}'s party on "${quest.title}" (+1❤️: ${hearts(s.grit, s.max_grit)}). Chapter ${s.chapter + 1}/${CHAPTERS} resolves in ~${
+    `${hearts(s.grit, s.max_grit)}${HEALTH_SEP}🤝 @${display} joins ${s.display_name}'s party on "${quest.title}" (+1❤️). Chapter ${s.chapter + 1}/${CHAPTERS} resolves in ~${
       waitText(s.next_at - now)
     } — anyone in the party can !adventure 1 / 2, and !adventure leave heads home.`,
     broadcasterId,
@@ -841,8 +846,9 @@ async function join(user: string, display: string, running: AdventureSession | n
 async function leaveParty(user: string, display: string, running: AdventureSession, broadcasterId: string) {
   if (!(await removePartyMember(broadcasterId, user))) return;
   await adjustAdventureHearts(broadcasterId, running.username, -1);
+  const s = (await getAdventure(broadcasterId, running.username)) ?? running;
   await sendChatMessages(
-    `🏠 @${display} leaves ${running.display_name}'s party and heads home, keeping everything earned so far.`,
+    `${hearts(s.grit, s.max_grit)}${HEALTH_SEP}🏠 @${display} leaves ${running.display_name}'s party and heads home, keeping everything earned so far.`,
     broadcasterId,
     { ai: false },
   );

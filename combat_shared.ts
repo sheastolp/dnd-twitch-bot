@@ -6,7 +6,7 @@ import { duelNarration } from "./narration.ts";
 import { BattleLog, fighterLine, type Strike } from "./battle.ts";
 import { heroFighter, heroTurn } from "./combat_abilities.ts";
 import { getCharacter, sqlite } from "./db.ts";
-import { initiativeMod, rollInitiative } from "./utils.ts";
+import { healthFirst, initiativeMod, rollInitiative } from "./utils.ts";
 import { sendChatMessage } from "./twitch.ts";
 import { recordDiceRollEvent } from "./social_db.ts";
 
@@ -112,14 +112,14 @@ export async function recordDuelNaturals(
   }
 }
 
-export async function duelSummary(d: any) {
+/** A classic duel's state, health first: "❤️ Bob 12/20 HP, Ann 9/18 HP · <result> Duel turn: Ann." */
+export async function duelSummary(d: any, result = "") {
   const a = await getCharacter(d.challenger, d.broadcaster_id);
   const b = await getCharacter(d.defender, d.broadcaster_id);
-  return `Duel: ${d.challenger} ${d.challenger_hp}/${
-    a?.hpMax ?? "?"
-  } HP vs ${d.defender} ${d.defender_hp}/${
-    b?.hpMax ?? "?"
-  } HP. Turn: ${d.current_turn}.`;
+  return healthFirst(
+    `❤️ ${d.challenger} ${d.challenger_hp}/${a?.hpMax ?? "?"} HP, ${d.defender} ${d.defender_hp}/${b?.hpMax ?? "?"} HP`,
+    `${result ? `${result} ` : ""}Duel turn: ${d.current_turn}.`,
+  );
 }
 
 /** Auto-resolve a 1v1 duel. Returns chat-ready summary lines. Exported so
@@ -137,6 +137,8 @@ export function resolvePlayerDuel(
   hp: Record<string, number>;
   /** Every natural d20 rolled (initiative, attacks, saves), for !rollcall. */
   d20s: { name: string; roll: number }[];
+  /** "❤️ HP left: Bob 12/20, Ann 0/18": what the reply opens with. */
+  hpLine: string;
 } {
   const a = heroFighter(aName, aChar, aChar.hpMax, 10);
   const b = heroFighter(bName, bChar, bChar.hpMax, 10);
@@ -170,11 +172,11 @@ export function resolvePlayerDuel(
       rounds === 1 ? "" : "s"
     }.`,
     shown,
-    `— ${winner} wins! ${duelNarration("victory")} Final: ${aName} ${
-      hp[aName]
-    }/${aChar.hpMax} HP, ${bName} ${hp[bName]}/${bChar.hpMax} HP.`,
+    `— ${winner} wins! ${duelNarration("victory")}`,
   ].join(" ");
+  // Callers open their message with it (remaining health goes first).
+  const hpLine = `❤️ HP left: ${aName} ${Math.max(0, hp[aName])}/${aChar.hpMax}, ${bName} ${Math.max(0, hp[bName])}/${bChar.hpMax}`;
   // fullLog: every round, uncut, for the reply's detail page (replypages.ts).
   const d20s = [{ name: aName, roll: aInit.roll }, { name: bName, roll: bInit.roll }, ...strikeD20s(battle.strikes)];
-  return { winner, log, fullLog: log.replace(shown, battle.renderDetailed()), rounds, hp, d20s };
+  return { winner, log, fullLog: log.replace(shown, battle.renderDetailed()), rounds, hp, d20s, hpLine };
 }

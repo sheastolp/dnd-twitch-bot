@@ -34,11 +34,16 @@ export function escapeHtml(value: string) {
   return value.replace(/[&<>'"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "'": "&#39;", '"': "&quot;" }[c]!));
 }
 
-export function formatStatLine(c: Character) {
+/** The sheet in one line. `withHp: false` leaves HP out, for a reply that
+ * opens with statHealth(c) instead (remaining health goes first). */
+export function formatStatLine(c: Character, withHp = true) {
   return `Lv${c.level} XP ${c.xp ?? 0} | ${abilityNames
     .map((a) => `${a} ${c.scores[a]}(${modifier(c.scores[a]) >= 0 ? "+" : ""}${modifier(c.scores[a])})`)
-    .join(" ")} | HP ${c.hpCurrent}/${c.hpMax} | Speed ${c.speed}ft | Prof +${c.proficiency}`;
+    .join(" ")}${withHp ? ` | HP ${c.hpCurrent}/${c.hpMax}` : ""} | Speed ${c.speed}ft | Prof +${c.proficiency}`;
 }
+
+/** "❤️ HP 20/28": a hero's health, to open a reply with. */
+export const statHealth = (c: Pick<Character, "hpCurrent" | "hpMax">) => `❤️ HP ${c.hpCurrent}/${c.hpMax}`;
 
 // ---------------------------------------------------------------------------
 // Combat math from the character's own modifiers. Each part of a swing uses
@@ -199,4 +204,27 @@ export function firstAlive(members: string[], hp: Record<string, number>) {
 
 export function logRowText(r: any) {
   return `${new Date(Number(r.created_at)).toISOString()} | @${r.username} | ${r.action} | ${r.detail}`;
+}
+
+// ── Remaining health opens every reply that reports it ──
+// "❤️ 20/28 HP · @Mira the Clerk sends you after…": the health part, then
+// HEALTH_SEP, then the rest (an @mention included).
+
+export const HEALTH_SEP = " · ";
+const HEALTH_LEAD = /^((?:❤️|🖤)[^·]*?) · /u;
+
+/** `rest` with `health` in front of it (or just `rest` when there's no health to show). */
+export function healthFirst(health: string, rest: string): string {
+  return health ? `${health}${HEALTH_SEP}${rest}` : rest;
+}
+
+/** The reply's leading health part ("❤️ 20/28 HP"), if it opens with one. */
+export function leadingHealth(text: string): string | null {
+  return text.match(HEALTH_LEAD)?.[1] ?? null;
+}
+
+/** "@display text", but after a leading health part, so health still opens the message. */
+export function mentionAfterHealth(text: string, display: string): string {
+  const h = leadingHealth(text);
+  return h ? `${h}${HEALTH_SEP}@${display} ${text.slice(h.length + HEALTH_SEP.length)}` : `@${display} ${text}`;
 }

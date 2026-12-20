@@ -36,6 +36,7 @@ import { scrollDoc } from "./scroll_theme.ts";
 import { PUBLIC_ORIGIN } from "./config.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { sqlite } from "./sqlite.ts";
+import { healthFirst, HEALTH_SEP, leadingHealth } from "./utils.ts";
 
 // Any reply that would take more than one chat message is summarized.
 export const LONG_REPLY_PARTS = 2;
@@ -412,6 +413,9 @@ export async function whisperDiagnostics(): Promise<string[]> {
  * caller appends the link to the full reply. */
 const SUMMARY_MAX = 220;
 export function replySummary(display: string | undefined, text: string): string {
+  // Remaining health stays first, ahead of the @mention.
+  const health = leadingHealth(text);
+  if (health) return healthFirst(health, replySummary(display, text.slice(health.length + HEALTH_SEP.length)));
   if (!display) display = text.match(/^\W*@([A-Za-z0-9_]{1,25})\b/)?.[1] ?? "";
   const body = (display ? text.replace(new RegExp(`^\\W*@${display.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b[\\s,:]*`, "i"), "") : text).replace(/\s*\|\s*/g, " · ").trim();
   let gist = body;
@@ -426,7 +430,7 @@ export function replySummary(display: string | undefined, text: string): string 
 /** Chat summary for a long fight: who fought whom, how it ended, and
  * the loot won ("none" when there was none, e.g. PvP or a loss). */
 export function fightSummary(f: { fighter: string; enemy: string; outcome: string; loot?: string; hp?: string }): string {
-  return `⚔️ ${f.fighter} vs ${f.enemy} — ${f.outcome}${f.hp ? ` ❤️ HP left: ${f.hp}.` : ""} 🪙 Loot: ${f.loot || "none"}.`;
+  return healthFirst(f.hp ? `❤️ HP left: ${f.hp}` : "", `⚔️ ${f.fighter} vs ${f.enemy} — ${f.outcome} 🪙 Loot: ${f.loot || "none"}.`);
 }
 
 /** "Bob 20/28, Goblin 0/20" for a fight summary's HP-left note. */

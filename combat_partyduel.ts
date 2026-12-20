@@ -5,7 +5,7 @@ import { findMonsterByName } from "./data.ts";
 import { placeText } from "./orrery.ts";
 import { getChannelRoster, recordMonsterOutcome, summonMonster, tierTag } from "./bestiary.ts";
 import { recordBattle } from "./battle_log.ts";
-import { firstAlive, initiativeMod } from "./utils.ts";
+import { firstAlive, HEALTH_SEP, initiativeMod, mentionAfterHealth } from "./utils.ts";
 import { duelNarration } from "./narration.ts";
 import { BattleLog, fighterLine } from "./battle.ts";
 import { classicText, firstStanding, heroFighter, heroTurn, monsterFighter, monsterTurn, team } from "./combat_abilities.ts";
@@ -30,9 +30,7 @@ export async function partyDuelText(d: any) {
   const active = d.current_side === "challenger"
     ? d.challenger_members[d.current_index]
     : d.defender_members[d.current_index];
-  return `Party duel ${d.challenger_party} [${left}] vs ${d.defender_party} [${right}]. Turn: ${
-    active ?? "none"
-  }.`;
+  return `❤️ ${d.challenger_party} [${left}] vs ${d.defender_party} [${right}]${HEALTH_SEP}Party duel turn: ${active ?? "none"}.`;
 }
 
 export async function handlePartyDuelCommand(
@@ -72,7 +70,7 @@ export async function handlePartyDuelCommand(
         .join(", ");
       const turn = partyHunt.members[partyHunt.current_index] ?? "?";
       await sendChatMessage(
-        `@${display} Party hunt ${partyHunt.party_name} vs ${partyHunt.monster_name} (CR ${partyHunt.monster_cr}) HP ${partyHunt.monster_hp}/${partyHunt.monster_hp_max} AC ${partyHunt.monster_ac}. Party: [${roster}]. Turn: ${turn}.`,
+        `❤️ ${partyHunt.monster_name} ${partyHunt.monster_hp}/${partyHunt.monster_hp_max} HP, party [${roster}]${HEALTH_SEP}@${display} Party hunt ${partyHunt.party_name} vs ${partyHunt.monster_name} (CR ${partyHunt.monster_cr}) AC ${partyHunt.monster_ac}. Turn: ${turn}.`,
         broadcasterId,
       );
       return true;
@@ -177,8 +175,9 @@ export async function handlePartyDuelCommand(
         for (const n of partyHunt.members) {
           if ((partyHunt.member_hp[n] ?? 0) > 0) bountyNote ||= await creditBounty(broadcasterId, n, String(partyHunt.monster_name));
         }
+        const partyLeft = partyHunt.members.map((n: string) => `${n} ${Math.max(0, partyHunt.member_hp[n] ?? 0)}HP`).join(", ");
         await sendChatMessages(
-          `@${display} ${playerResult} ${partyHunt.monster_name} falls! ${
+          `❤️ party [${partyLeft}], ${partyHunt.monster_name} 0/${partyHunt.monster_hp_max} HP${HEALTH_SEP}@${display} ${playerResult} ${partyHunt.monster_name} falls! ${
             duelNarration("victory")
           } XP: ${xpNotes.join(", ") || "none"}.${lootNote}${bountyNote}${learnNote}`,
           broadcasterId,
@@ -210,7 +209,7 @@ export async function handlePartyDuelCommand(
         const learnNote = await recordMonsterOutcome(broadcasterId, String(partyHunt.monster_name), false, attacker.level);
         await recordBattle(broadcasterId, { kind: "partyhunt", side: String(partyHunt.party_name), foe: String(partyHunt.monster_name), outcome: "loss" });
         await sendChatMessages(
-          `@${display} ${playerResult} ${monsterResult} ${
+          `❤️ party wiped, ${partyHunt.monster_name} ${Math.max(0, partyHunt.monster_hp)}/${partyHunt.monster_hp_max} HP${HEALTH_SEP}@${display} ${playerResult} ${monsterResult} ${
             duelNarration("defeat")
           } The party is wiped.${learnNote}`,
           broadcasterId,
@@ -239,7 +238,7 @@ export async function handlePartyDuelCommand(
         `${n} ${partyHunt.member_hp[n]}HP`
       ).join(", ");
       await sendChatMessages(
-        `@${display} ${playerResult} ${monsterResult} Monster HP ${partyHunt.monster_hp}/${partyHunt.monster_hp_max}. Party: [${roster}]. Next: ${
+        `❤️ ${partyHunt.monster_name} ${Math.max(0, partyHunt.monster_hp)}/${partyHunt.monster_hp_max} HP, party [${roster}]${HEALTH_SEP}@${display} ${playerResult} ${monsterResult} Next: ${
           partyHunt.members[partyHunt.current_index]
         }.`,
         broadcasterId,
@@ -389,7 +388,7 @@ export async function handlePartyDuelCommand(
       }
       const roster = livingMembers.map((n) => `${n}:${hp[n]}`).join(", ");
       const shownLog = battle.render(700);
-      const msg =
+      const msg = `❤️ HP left: party [${roster}], ${monster.name} ${Math.max(0, monsterHp)}/${monster.hp}${HEALTH_SEP}` +
         `@${display} party ${partyName} hunts ${withArticle(monster.name)} (CR ${monster.cr}${tierTag(monster.tier)}, AC ${monster.ac}, HP ${monster.hp})! ${
           placeText(monster.place) || duelNarration("challenge")
         } Auto-resolved in ${battle.roundCount} round${
@@ -398,7 +397,7 @@ export async function handlePartyDuelCommand(
           partyWon
             ? `Victory! ${duelNarration("victory")} XP: ${xpNotes.join(", ")}.${lootNote}${bountyNote}`
             : `Defeat. ${duelNarration("defeat")}`
-        } Final party HP [${roster}]; monster ${monsterHp}/${monster.hp}.${learnNote}`;
+        }${learnNote}`;
       await sendChatMessages(
         msg,
         broadcasterId,
@@ -614,14 +613,14 @@ export async function handlePartyDuelCommand(
       broadcasterId,
     ]);
     const shownLog = battle.render(700);
-    const msg =
+    const msg = `❤️ HP left: [${left}] vs [${right}]${HEALTH_SEP}` +
       `@${display} party duel accepted! ${
         duelNarration("accept")
       } ${challenge.challenger_party} vs ${challenge.defender_party} auto-resolved in ${rounds} round${
         rounds === 1 ? "" : "s"
       }. ${shownLog} — ${winnerParty} wins! ${
         duelNarration("victory")
-      } HP [${left}] vs [${right}]`;
+      }`;
     await sendChatMessages(
       msg,
       broadcasterId,
@@ -646,7 +645,7 @@ export async function handlePartyDuelCommand(
     active = active ?? null;
     await sendChatMessage(
       active
-        ? `@${display} ${await partyDuelText(active)}`
+        ? mentionAfterHealth(await partyDuelText(active), display)
         : `@${display} no active party duel.`,
       broadcasterId,
     );
@@ -744,8 +743,9 @@ export async function handlePartyDuelCommand(
       await sqlite.execute("DELETE FROM party_duels WHERE broadcaster_id = ?", [
         broadcasterId,
       ]);
+      const health = (await partyDuelText(active)).split(HEALTH_SEP)[0];
       await sendChatMessage(
-        `@${display} ${result} ${winner} wins the party duel! ${
+        `${health}${HEALTH_SEP}@${display} ${result} ${winner} wins the party duel! ${
           duelNarration("victory")
         }`,
         broadcasterId,
@@ -774,7 +774,7 @@ export async function handlePartyDuelCommand(
         ],
       );
       await sendChatMessages(
-        `@${display} ${result} ${await partyDuelText(active)}`,
+        mentionAfterHealth((await partyDuelText(active)).replace(HEALTH_SEP, `${HEALTH_SEP}${result} `), display),
         broadcasterId,
       );
     }

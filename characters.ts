@@ -8,7 +8,9 @@ import {
   rollStat,
   heroTitle,
   formatStatLine,
+  HEALTH_SEP,
   splitChatMessage,
+  statHealth,
 } from "./utils.ts";
 import {
   getBroadcaster,
@@ -429,7 +431,7 @@ export async function handleCreationCommand(
       await saveCharacter(c, broadcasterId);
       await clearCreationSession(username, broadcasterId);
       await sendChatMessage(
-        `@${display} created a level 1 ${heroTitle(c)}! ${formatStatLine(c)}`,
+        `${statHealth(c)}${HEALTH_SEP}@${display} created a level 1 ${heroTitle(c)}! ${formatStatLine(c, false)}`,
         broadcasterId,
       );
       await whisperChatter("Character saved! Use !char, !levelup, !savechar, and !loadchar.");
@@ -453,7 +455,7 @@ export async function handleCreationCommand(
       await clearCreationSession(username, broadcasterId);
       const forSomeoneElse = targetUser !== username;
       await sendChatMessage(
-        `@${display} rolled a new level 1 ${heroTitle(c)}${forSomeoneElse ? ` for @${targetUser}` : ""}, overwriting the old one! ${formatStatLine(c)}`,
+        `${statHealth(c)}${HEALTH_SEP}@${display} rolled a new level 1 ${heroTitle(c)}${forSomeoneElse ? ` for @${targetUser}` : ""}, overwriting the old one! ${formatStatLine(c, false)}`,
         broadcasterId,
       );
     } else if (answer.toLowerCase() === "no") {
@@ -474,7 +476,7 @@ export async function handleCreationCommand(
       const c = s.sourceChannel ? await importCharacter(username, s.sourceChannel, broadcasterId) : null;
       await sendChatMessage(
         c
-          ? `@${display} imported your level ${c.level} ${heroTitle(c)}! ${formatStatLine(c)}`
+          ? `${statHealth(c)}${HEALTH_SEP}@${display} imported your level ${c.level} ${heroTitle(c)}! ${formatStatLine(c, false)}`
           : `@${display} that character isn't there anymore — nothing was imported.`,
         broadcasterId,
       );
@@ -540,7 +542,7 @@ export async function handleLevelUpCommand(
       const direction = result.delta > 0 ? "advanced" : "reduced";
       const hpChange = result.hpGain >= 0 ? `HP +${result.hpGain}` : `HP ${result.hpGain}`;
       await sendChatMessage(
-        `@${display} ${forSomeoneElse ? `@${targetUser}'s level` : "level"} ${direction} from ${result.oldLevel} to ${result.c.level}; ${hpChange}, HP ${result.c.hpCurrent}/${result.c.hpMax}, Prof +${result.c.proficiency}.${result.asi}`,
+        `${statHealth(result.c)}${HEALTH_SEP}@${display} ${forSomeoneElse ? `@${targetUser}'s level` : "level"} ${direction} from ${result.oldLevel} to ${result.c.level}; ${hpChange}, Prof +${result.c.proficiency}.${result.asi}`,
         broadcasterId,
       );
     }

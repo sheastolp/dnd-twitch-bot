@@ -59,7 +59,7 @@ import { bonusText, findItem, type Item as AdventureItem, PRICE as ADVENTURE_PRI
 import { getPack } from "./adventure_db.ts";
 import { formatCoins } from "./coins.ts";
 import { adjustBalance, canEarnGold, getBalance, isPointsEnabled, trySpend } from "./points_db.ts";
-import { heroTitle, heroAc, pick } from "./utils.ts";
+import { HEALTH_SEP, heroTitle, heroAc, pick } from "./utils.ts";
 import type { Character } from "./types.ts";
 import {
   type Bounty,
@@ -258,8 +258,8 @@ export async function handleHoardCommand(
       const outcome = fight.won
         ? `${display} prevails! ${duelNarration("victory")}${rewards}${bounty}`
         : `${monster.name} wins — ${display} limps home to recover. ${duelNarration("defeat")}`;
-      const msg = `@${display} ⚔️ The Clerk sends you after ${withArticle(monster.name)} (CR ${monster.cr}${tierTag(monster.tier)}, AC ${monster.ac}, HP ${monster.hp}). ${placeText(monster.place) ? placeText(monster.place) + " " : ""}` +
-        `${shownLog} — ${outcome} HP ${hpLeftNow}/${after.hpMax}.${learnNote} ${await nextStep(broadcasterId, chatter, after, p)}`;
+      const msg = `❤️ HP ${hpLeftNow}/${after.hpMax}${HEALTH_SEP}@${display} ⚔️ The Clerk sends you after ${withArticle(monster.name)} (CR ${monster.cr}${tierTag(monster.tier)}, AC ${monster.ac}, HP ${monster.hp}). ${placeText(monster.place) ? placeText(monster.place) + " " : ""}` +
+        `${shownLog} — ${outcome}${learnNote} ${await nextStep(broadcasterId, chatter, after, p)}`;
       await sendChatMessages(msg, broadcasterId, {
         detail: msg.replace(shownLog, fight.battle.renderDetailed()),
         names: [chatter],

@@ -59,6 +59,7 @@ import { formatCoins } from "./coins.ts";
 import { parseCooldown, waitText } from "./huntcooldown.ts";
 import { sendChatMessage, sendChatMessages } from "./twitch.ts";
 import { fightSummary, hpLeft } from "./whisper.ts";
+import { HEALTH_SEP } from "./utils.ts";
 import { forgetOptionCache, optNum, optWord, saveOptionsFromForm } from "./channel_options.ts";
 
 const envNumber = (name: string, fallback: number, min: number, max: number) => {
@@ -339,7 +340,7 @@ async function raidReminderText(q: RaidQuest, now: number): Promise<string> {
   const call = wait > 0
     ? `The raiders are recovering — the next raid can muster in ${waitText(wait)}, then type !rally to join!`
     : "Type !rally to sound the war horn and join the raid party!";
-  return `📯 Raid quest${ofStream}: ${withArticle(q.monster_name)} (CR ${q.monster_cr}) still threatens the realm — HP ${Math.max(0, q.monster_hp)}/${q.monster_hp_max}${record}. ${call}`;
+  return `❤️ ${q.monster_name} ${Math.max(0, q.monster_hp)}/${q.monster_hp_max} HP${HEALTH_SEP}📯 Raid quest${ofStream}: ${withArticle(q.monster_name)} (CR ${q.monster_cr}) still threatens the realm${record}. ${call}`;
 }
 
 /** Channels with a muster whose time is up (for the cron fallback in autohunt_cron.ts). */
@@ -467,7 +468,7 @@ export async function maybeLaunchRaid(broadcasterId: string, opts: { force?: boo
 
   const names = heroes.map((h) => h.name);
   const shownLog = fight.battle.render(650);
-  const header = `⚔️ Raid #${q.raids + 1}: ${names.join(", ")} charge ${boss.name} (AC ${boss.ac}, HP ${q.monster_hp}/${boss.hpMax})! ` +
+  const header = `⚔️ Raid #${q.raids + 1}: ${names.join(", ")} charge ${boss.name} (AC ${boss.ac}, ${q.monster_hp}/${boss.hpMax} HP going in)! ` +
     `${fight.rounds} round${fight.rounds === 1 ? "" : "s"}: ${shownLog} — `;
   // The chat summary names the raid party; the detail page gets every round.
   const raiders = `raid #${q.raids + 1} (${names.join(", ")})`;
@@ -492,7 +493,7 @@ export async function maybeLaunchRaid(broadcasterId: string, opts: { force?: boo
     let bountyNote = "";
     if (won) for (const u of Object.keys(contributors)) bountyNote ||= await creditBounty(broadcasterId, u, boss.name);
     const moreToCome = won && q.quest_num < RAID_QUESTS_PER_STREAM;
-    const msg = `${header}🏆 ${boss.name} IS SLAIN${fight.slayer ? ` — the killing blow by ${fight.slayer}` : ""}! Damage this raid: ${hits}. ${rewards.note}` +
+    const msg = `❤️ HP left: ${raidHp(0)}${HEALTH_SEP}${header}🏆 ${boss.name} IS SLAIN${fight.slayer ? ` — the killing blow by ${fight.slayer}` : ""}! Damage this raid: ${hits}. ${rewards.note}` +
       (moreToCome ? " But another threat stirs…" : " The raid quest is complete for this stream.") +
       `${bountyNote}${learnNote}`;
     await sendChatMessages(msg, broadcasterId, {
@@ -519,8 +520,8 @@ export async function maybeLaunchRaid(broadcasterId: string, opts: { force?: boo
     outcome: standing ? "retreat" : "loss",
     note: `${left}/${boss.hpMax} HP left`,
   });
-  const msg = `${header}${standing ? `the party falls back with ${standing} still standing` : "the party is routed"}. ` +
-    `Damage this raid: ${hits}. ${boss.name} has ${left}/${boss.hpMax} HP left. ` +
+  const msg = `❤️ HP left: ${raidHp(left)}${HEALTH_SEP}${header}${standing ? `the party falls back with ${standing} still standing` : "the party is routed"}. ` +
+    `Damage this raid: ${hits}. ` +
     `${cd > 0 ? `The next raid can muster in ${waitText(cd * 1000)}` : "Sound the horn again with !rally"}.${learnNote}`;
   await sendChatMessages(msg, broadcasterId, {
     names,
@@ -734,7 +735,7 @@ export async function handleRaidCommand(
       ? `Next raid can muster in ${waitText(wait)}.`
       : "Type !rally to sound the war horn.";
     await say(
-      `@${display} 📯 Raid quest${RAID_QUESTS_PER_STREAM > 1 ? ` ${q.quest_num}/${RAID_QUESTS_PER_STREAM}` : ""}: ${q.monster_name} (CR ${q.monster_cr}, AC ${q.monster_ac}) HP ${q.monster_hp}/${q.monster_hp_max} after ${q.raids} raid${q.raids === 1 ? "" : "s"}. ${muster}`,
+      `❤️ ${q.monster_name} ${Math.max(0, q.monster_hp)}/${q.monster_hp_max} HP${HEALTH_SEP}@${display} 📯 Raid quest${RAID_QUESTS_PER_STREAM > 1 ? ` ${q.quest_num}/${RAID_QUESTS_PER_STREAM}` : ""}: ${q.monster_name} (CR ${q.monster_cr}, AC ${q.monster_ac}) after ${q.raids} raid${q.raids === 1 ? "" : "s"}. ${muster}`,
     );
     return true;
   }
@@ -826,7 +827,7 @@ export async function handleRaidCommand(
     return true;
   }
   await say(
-    `📯 ${display} sounds the war horn against ${q.monster_name} (HP ${q.monster_hp}/${q.monster_hp_max})${draggedText(dragged)}! ` +
+    `❤️ ${q.monster_name} ${Math.max(0, q.monster_hp)}/${q.monster_hp_max} HP${HEALTH_SEP}📯 ${display} sounds the war horn against ${q.monster_name}${draggedText(dragged)}! ` +
       `Type !rally within ${waitText(MUSTER_MS)} to join the raid party (${musterText(first, RAID_PARTY_MAX)}). ${display}: !rally go to charge early.`,
   );
   return true;

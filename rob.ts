@@ -49,7 +49,7 @@ import {
 } from "./points_db.ts";
 import { optNum } from "./channel_options.ts";
 import { adjustJar } from "./swearjar.ts";
-import { pick } from "./utils.ts";
+import { healthFirst, pick } from "./utils.ts";
 
 // The robbery cooldown and the victim's shield are per-channel options (channel_options.ts:
 // rob.cooldown, rob.protect), defaulting to ROB_COOLDOWN_SECONDS / ROB_PROTECT_SECONDS.
@@ -239,8 +239,8 @@ export async function handleRobCommand(
   // Where it happens, from the Grand Orrery's bestiary (orrery.ts).
   const market = placeText(placeFor("robberies"));
   const lunge = `🗡️ @${display} lunges at ${targetPurse.displayName} from the shadows!${market ? " " + market : ""}`;
-  await sendChatMessages(`${lunge} ${result.log} ${outcome}`, broadcasterId, {
-    detail: `${lunge} ${result.fullLog} ${outcome}`,
+  await sendChatMessages(healthFirst(result.hpLine, `${lunge} ${result.log} ${outcome}`), broadcasterId, {
+    detail: healthFirst(result.hpLine, `${lunge} ${result.fullLog} ${outcome}`),
     names: [robber, target, display, targetPurse.displayName],
     summary: fightSummary({
       fighter: display,

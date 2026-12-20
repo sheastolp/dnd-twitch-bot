@@ -132,7 +132,7 @@ Deno.test("a quest resolves chapter by chapter and pays as it goes", async () =>
   });
   const s0 = (await db.getAdventure(CH, "mira"))!;
   const r1 = (await A.settleAdventure(s0, { now, rng: seq(d20(15)) }))!;
-  assertMatch(r1.text, /^📜 @Mira The Rope Bridge \(1\/5\): Mira .* ✔ .*\+\d+ XP/);
+  assertMatch(r1.text, /^❤️❤️❤️ · 📜 @Mira The Rope Bridge \(1\/5\): Mira .* ✔ .*\+\d+ XP/);
   assertMatch(r1.text, /Next \(2\/5\) in ~3m: An iron door/);
   assert(!r1.done);
   // Not due yet: nothing happens, and the claim can't be taken twice.

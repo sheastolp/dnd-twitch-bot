@@ -149,7 +149,7 @@ Deno.test("invite, join and leave: hearts follow the party, rewards go to everyo
   // A chapter: both earn the XP.
   const before = (await getCharacter("pal", CH))!.xp;
   const r = (await A.settleAdventure((await db.getAdventure(CH, "lead"))!, { now: s.next_at, rng: seq(d20(15)) }))!;
-  assertMatch(r.text, /^📜 @Lead @Pal /);
+  assertMatch(r.text, /^(❤️|🖤)+ · 📜 @Lead @Pal /);
   assertMatch(r.text, /XP each/);
   assert((await getCharacter("pal", CH))!.xp > before);
 

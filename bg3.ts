@@ -6,7 +6,7 @@
 // and a one-line flavor hook, formatted as a single chat message.
 
 import type { Ability, Character } from "./types.ts";
-import { pick, modifier, heroTitle, formatStatLine } from "./utils.ts";
+import { pick, modifier, heroTitle, formatStatLine, HEALTH_SEP, statHealth } from "./utils.ts";
 import { classes } from "./data.ts";
 import { getCreationSession, saveCreationSession, clearCreationSession, saveCharacter, getCharacter } from "./db.ts";
 import { sendChatMessage } from "./twitch.ts";
@@ -531,7 +531,7 @@ export async function handleBg3Command(
       await saveCharacter(c, broadcasterId);
       await clearCreationSession(username, broadcasterId);
       await sendChatMessage(
-        `@${display} Character saved! ${heroTitle(c)} — ${formatStatLine(c)} — ${baseUrl}/?user=${username}&channel=${broadcasterId}`,
+        `${statHealth(c)}${HEALTH_SEP}@${display} Character saved! ${heroTitle(c)} — ${formatStatLine(c, false)} — ${baseUrl}/?user=${username}&channel=${broadcasterId}`,
         broadcasterId,
       );
     } else if (answer.toLowerCase() === "no") {

@@ -29,7 +29,7 @@ import { getCharacter, recordMonitorEvent } from "./db.ts";
 import { sendChatMessage, sendChatMessages } from "./twitch.ts";
 import { BattleLog, fighterLine } from "./battle.ts";
 import { heroFighter, heroTurn, team, type Fighter } from "./combat_abilities.ts";
-import { initiativeMod, pick } from "./utils.ts";
+import { healthFirst, initiativeMod, pick } from "./utils.ts";
 import { hpLeft } from "./whisper.ts";
 import { recordDuelNaturals, strikeD20s } from "./combat_shared.ts";
 import { FACTION_ICON, findWowFaction, type WowFaction } from "./wow_data.ts";
@@ -346,16 +346,18 @@ export async function maybeResolveFactionWar(broadcasterId: string, opts: { now?
   const shownLog = fight.battle.render(600);
   const head = `⚔️ Faction war at ${place}: ${FACTION_ICON.Alliance} ${sides.Alliance.map((s) => s.name).join(", ")} vs ` +
     `${FACTION_ICON.Horde} ${sides.Horde.map((s) => s.name).join(", ")} — ${fight.rounds} round${fight.rounds === 1 ? "" : "s"}. `;
-  const end = ` — ${FACTION_ICON[fight.winner]} the ${fight.winner} ${fight.capped ? "holds the field as the " + loser + " falls back" : "wins"} at ${w.place}! ${cry} ` +
-    `HP [${left("Alliance")}] vs [${left("Horde")}]`;
-  const msg = head + shownLog + end;
+  const end = ` — ${FACTION_ICON[fight.winner]} the ${fight.winner} ${fight.capped ? "holds the field as the " + loser + " falls back" : "wins"} at ${w.place}! ${cry}`;
+  const health = `❤️ HP left: [${left("Alliance")}] vs [${left("Horde")}]`;
+  const msg = healthFirst(health, head + shownLog + end);
   await sendChatMessages(msg, broadcasterId, {
-    detail: head + fight.battle.renderDetailed() + end,
+    detail: healthFirst(health, head + fight.battle.renderDetailed() + end),
     names: [...sides.Alliance, ...sides.Horde].map((s) => s.m.u),
     // The one message chat gets when the full log is too long (the log goes
     // to the reply's page): who fought, who won, HP left.
-    summary: `${head}${FACTION_ICON[fight.winner]} The ${fight.winner} ${fight.capped ? "holds the field" : "wins"}! ${cry} ` +
-      `❤️ HP left: ${hpLeft([...sides.Alliance, ...sides.Horde].map((s): [string, number, number] => [s.name, ...fight.hp[s.name]]))}.`,
+    summary: healthFirst(
+      `❤️ HP left: ${hpLeft([...sides.Alliance, ...sides.Horde].map((s): [string, number, number] => [s.name, ...fight.hp[s.name]]))}`,
+      `${head}${FACTION_ICON[fight.winner]} The ${fight.winner} ${fight.capped ? "holds the field" : "wins"}! ${cry}`,
+    ),
   });
   return true;
 }

@@ -29,7 +29,7 @@ import { claimHunt, getHuntCooldownMs, stampHunt } from "./huntcooldown.ts";
 import { sendChatMessages } from "./twitch.ts";
 import { saveReplyPage } from "./replypages.ts";
 import { getReplyInitiator, sendWhisperParts, WHISPER_MAX } from "./whisper.ts";
-import { splitChatMessage } from "./utils.ts";
+import { healthFirst, splitChatMessage } from "./utils.ts";
 import { creditBounty } from "./hoard.ts";
 import {
   addAutohuntProgress,
@@ -238,6 +238,8 @@ export async function settleAutohunt(
   let levels = 0;
   let lastLevel: number | undefined;
   let missing = false;
+  /** The hero's health after the latest bout (each bout starts fresh), for the front of the report. */
+  let health = "";
 
   for (let i = 0; i < count; i++) {
     // Re-read every bout: a level-up mid-trip changes what the hero fights.
@@ -272,9 +274,11 @@ export async function settleAutohunt(
       }
       // Hunt and Hoard bounties count autohunt kills too (no-op with monster hunts off).
       const bounty = await creditBounty(bid, username, monster.name);
+      health = `❤️ ${Math.max(0, fight.playerHp)}/${c.hpMax} HP`;
       lines.push(`✔ beat ${monster.name} in ${fight.rounds} rd${fight.rounds === 1 ? "" : "s"} (you ${fight.playerHp}/${c.hpMax} HP)${drop}${bounty}`);
     } else {
       losses++;
+      health = `❤️ 0/${c.hpMax} HP`;
       lines.push(`✘ fell to ${monster.name} (it kept ${fight.monsterHp}/${monster.hp} HP)`);
     }
   }
@@ -321,9 +325,9 @@ export async function settleAutohunt(
     const head = `🏹 autohunt over after ${formatDuration(ran)} (${why}): `;
     const tail = `Trip total: ${total}.${tripBest ? ` 🎁 Best drop: ${tripBest}.` : ""}${lv}`;
     return {
-      text: `${tag}${name} ${head}${battles}${tail}`,
-      summary: `${lead}${head}${recent}${tail}`,
-      brief: `${head}${tail}`,
+      text: healthFirst(health, `${tag}${name} ${head}${battles}${tail}`),
+      summary: healthFirst(health, `${lead}${head}${recent}${tail}`),
+      brief: healthFirst(health, `${head}${tail}`),
       detail: fullDetail(`${head}${tail}`, fresh.log),
       login: username,
       hunter: { name, wins: fresh.wins, losses: fresh.losses, done: true },
@@ -336,9 +340,9 @@ export async function settleAutohunt(
   const head = `🏹 autohunt report — ${fresh.bouts} bout${fresh.bouts === 1 ? "" : "s"} (${tally(fresh)})`;
   const tail = `${gains}${levelNote} | ${left} left.`;
   return {
-    text: `${tag}${name} ${head} | ${tail} Trip so far: ${all}.`,
-    summary: `${lead}${head}: ${shown} | ${tail}`,
-    brief: `${head} | ${tail}`,
+    text: healthFirst(health, `${tag}${name} ${head} | ${tail} Trip so far: ${all}.`),
+    summary: healthFirst(health, `${lead}${head}: ${shown} | ${tail}`),
+    brief: healthFirst(health, `${head} | ${tail}`),
     detail: fullDetail(`${head} | ${tail}`, fresh.log),
     login: username,
     hunter: { name, wins: fresh.wins, losses: fresh.losses, done: false },
