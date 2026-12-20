@@ -11,6 +11,7 @@ Deno.env.set("ORRERY_NO_TIMER", "1");
 
 const A = await import("./adventure.ts");
 const { FINALES, QUESTS, SCENES } = await import("./adventure_data.ts");
+const I = await import("./adventure_items.ts");
 const { ensureTables } = await import("./db_schema.ts");
 const { saveCharacter, getCharacter } = await import("./db.ts");
 const { generateCharacter } = await import("./characters.ts");
@@ -86,11 +87,19 @@ Deno.test("every update and start message fits in one chat message", () => {
       for (const opt of [1, 2]) {
         for (const roll of [20, 1]) {
           const r = A.rollChapter(c, scene, opt, false, seq(d20(roll)));
-          const line = A.chapterLine(r, scene, QUESTS[q], name, index + 1) + " +200 XP, 🪙 +2 sp 5 cp.";
+          const longestItem = [...I.ITEMS].sort((a, b) => b.name.length - a.name.length)[0];
+          // Only a passed check pays and finds loot.
+          const dropNote = ` 🎁 🟠 ${longestItem.name} equipped! Dropped ${longestItem.name}.`;
+          const line = A.chapterLine(r, scene, QUESTS[q], name, index + 1) + (r.success ? " +200 XP, 🪙 +2 sp 5 cp." + dropNote : "");
           // A scene: this chapter, hearts, then the next scene's choices (every scene can follow every other).
           // The finale: this chapter, then how the quest ended.
           const tails = index < A.CHAPTERS - 1
-            ? SCENES.map((_, n) => `❤️❤️🖤 🎉 Leveled up to 12! ${A.nextUpText(c, { ...plan, scenes: [s, n, n, n] }, 1, name, 180_000)}`)
+            ? SCENES.map((_, n) => {
+              // settleAdventure drops the next scene's description when the full update won't fit.
+              const full = `❤️❤️🖤 🎉 Leveled up to 12! ${A.nextUpText(c, { ...plan, scenes: [s, n, n, n] }, 1, name, 180_000)}`;
+              const brief = `❤️❤️🖤 🎉 Leveled up to 12! ${A.nextUpText(c, { ...plan, scenes: [s, n, n, n] }, 1, name, 180_000, true)}`;
+              return `📜 @${name} ${line} ${full}`.length > A.CHAT_MAX ? brief : full;
+            })
             : [
               r.success
                 ? `🏆 "${QUESTS[q].title}" complete! 5/5 checks passed, +1200 XP, 🪙 +12 gp 5 sp 5 cp. 🎉 Leveled up to 12!`
@@ -115,7 +124,7 @@ Deno.test("a quest resolves chapter by chapter and pays as it goes", async () =>
   const plan = { quest: 0, scenes: [0, 1, 2, 3], finale: 0 };
   await db.createAdventure({
     broadcaster_id: CH, username: "mira", display_name: "Mira", started_at: now, next_at: now - 1, chapter: 0,
-    plan: JSON.stringify(plan), pick: 0, grit: A.START_GRIT, successes: 0, total_xp: 0, total_copper: 0,
+    plan: JSON.stringify(plan), pick: 0, grit: A.START_GRIT, max_grit: A.START_GRIT, successes: 0, total_xp: 0, total_copper: 0,
     levels_gained: 0, log: "", finished_at: 0, outcome: "",
   });
   const s0 = (await db.getAdventure(CH, "mira"))!;
@@ -148,7 +157,7 @@ Deno.test("out of hearts ends the adventure early; stop keeps what was earned", 
   const now = Date.now();
   const base = {
     broadcaster_id: CH, username: "bob", display_name: "Bob", started_at: now, next_at: now - 1, chapter: 0,
-    plan: JSON.stringify({ quest: 2, scenes: [0, 1, 2, 3], finale: 1 }), pick: 0, grit: A.START_GRIT, successes: 0,
+    plan: JSON.stringify({ quest: 2, scenes: [0, 1, 2, 3], finale: 1 }), pick: 0, grit: A.START_GRIT, max_grit: A.START_GRIT, successes: 0,
     total_xp: 0, total_copper: 0, levels_gained: 0, log: "", finished_at: 0, outcome: "",
   };
   await db.createAdventure(base);
@@ -160,4 +169,72 @@ Deno.test("out of hearts ends the adventure early; stop keeps what was earned", 
   const stop = (await A.settleAdventure((await db.getAdventure(CH, "bob"))!, { now, forceEnd: true }))!;
   assertMatch(stop.text, /🏠 Bob heads home/);
   assertEquals((await db.getAdventure(CH, "bob"))!.outcome, "stopped");
+});
+
+Deno.test("gear: the best item in each slot is worn; a full pack sheds its worst", () => {
+  const c = (key: number, id: string, equipped = false) => ({ key, item: I.itemById(id)!, equipped });
+  const pack = [c(1, "rusty_sword"), c(2, "dwarf_hammer"), c(3, "padded_jerkin"), c(4, "candle_stub"), c(5, "fortune_amulet")];
+  assertEquals([...I.bestKit(pack)].sort(), [2, 3, 5]);
+  // Room left: nothing drops.
+  assertEquals(I.packOverflow(pack, c(99, "oak_cudgel")), null);
+  const full = [...pack, c(6, "sage_sprig"), c(7, "rope_gloves"), c(8, "lucky_coin")];
+  // A great new item pushes out the worst unworn one (the newest of the equally worst).
+  assertEquals(I.packOverflow(full, c(99, "flametongue"))!.key, 8);
+  // A worse-than-everything new item is left behind itself.
+  const strong = full.map((x, i) => i >= 3 ? c(x.key, "owl_charm") : x);
+  assertEquals(I.packOverflow(strong, c(99, "oak_cudgel"))!.key, 99);
+});
+
+Deno.test("gear: bonuses add to the matching checks, and the hero picks with them", () => {
+  const bridge = SCENES.find((s) => s.title === "The Rope Bridge")!; // DEX vs STR
+  const c = hero(); // DEX +3, STR -1
+  const belt = I.itemById("ogre_belt")!; // +2 STR
+  const amulet = I.itemById("fortune_amulet")!; // +1 all
+  assertEquals(A.checkBonus(c, "STR", [belt, amulet]), -1 + 2 + 2 + 1);
+  // ATK gear counts on attacks, and so does gear for the stat the hero attacks with.
+  const bow = I.itemById("elven_bow")!; // +1 ATK +1 DEX; a rogue attacks with DEX
+  assertEquals(A.checkBonus(c, "ATK", [bow]) - A.checkBonus(c, "ATK"), 2);
+  assertEquals(A.autoPick(c, bridge), 0);
+  const huge = { ...belt, bonus: { STR: 6 } };
+  assertEquals(A.autoPick(c, bridge, [huge]), 1);
+  assertEquals(I.kitHearts([I.itemById("troll_cloak")!, I.itemById("phoenix_feather")!]), 2);
+});
+
+Deno.test("shop: same wares for everyone until it restocks, one per slot at least", () => {
+  const t = 1_800_000_000_000;
+  const a = I.shopStock("123", t);
+  assertEquals(a.items.length, I.SHOP_SLOTS);
+  assertEquals(new Set(a.items).size, I.SHOP_SLOTS);
+  assertEquals(I.shopStock("123", t + 1000).items, a.items);
+  for (const slot of I.SLOTS) assert(a.items.some((i) => i.slot === slot));
+  assert(a.items.every((i) => i.rarity !== "legendary"));
+  assert(a.restockInMs > 0 && a.restockInMs <= I.SHOP_REFRESH_MS);
+  assertEquals(I.findItem(a.items, "1", (i) => i.name), a.items[0]);
+  assertEquals(I.findItem(a.items, a.items[2].name.slice(0, 5).toUpperCase(), (i) => i.name), a.items[2]);
+});
+
+Deno.test("drops: a nat 20 always finds something rarer; a failed check finds nothing", () => {
+  assertEquals(I.chapterDrop(false, true, seq(0)), null);
+  for (let i = 0; i < 50; i++) assert(I.chapterDrop(true, true)!.rarity !== "common");
+  assertEquals(I.chapterDrop(true, false, seq(0.9)), null);
+});
+
+Deno.test("found gear is picked up and worn automatically", async () => {
+  const CH = "7003";
+  await A.takeItem(CH, "zed", I.itemById("rusty_sword")!);
+  const note = await A.takeItem(CH, "zed", I.itemById("dwarf_hammer")!);
+  assertMatch(note, /Dwarven Warhammer equipped!/);
+  const worse = await A.takeItem(CH, "zed", I.itemById("oak_cudgel")!);
+  assertMatch(worse, /packed/);
+  const pack = await db.getPack(CH, "zed");
+  assertEquals(A.equippedOf(pack).map((i) => i.id), ["dwarf_hammer"]);
+  // Fill the pack, then a junk find is left behind and a good one replaces the worst.
+  for (let i = 0; i < 5; i++) await A.takeItem(CH, "zed", I.itemById("candle_stub")!);
+  assertEquals((await db.getPack(CH, "zed")).length, I.PACK_SIZE);
+  assertMatch(await A.takeItem(CH, "zed", I.itemById("rusty_sword")!), /left behind/);
+  assertMatch(await A.takeItem(CH, "zed", I.itemById("mithral_shirt")!), /Mithral Shirt equipped! Dropped (Rusty Shortsword|Oak Cudgel|Candle Stub)/);
+  assertEquals((await db.getPack(CH, "zed")).length, I.PACK_SIZE);
+  // Inventory order: worn first (weapon, armor, trinket), then the rest.
+  const order = A.inventoryOrder(await db.getPack(CH, "zed"));
+  assertEquals(order.slice(0, 3).map((c) => c.item.id), ["dwarf_hammer", "mithral_shirt", "candle_stub"]);
 });

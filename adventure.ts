@@ -26,6 +26,7 @@
 // offline channels, so an adventure pauses while the stream is down.
 
 import { getCharacter } from "./db.ts";
+import { adjustBalance, getBalance, isPointsEnabled, trySpend } from "./points_db.ts";
 import { awardMonsterXp } from "./characters.ts";
 import { awardMonsterLoot } from "./loot.ts";
 import { formatCoins } from "./coins.ts";
@@ -34,7 +35,30 @@ import { attackAbility, modifier } from "./utils.ts";
 import type { Ability, Character } from "./types.ts";
 import { type Approach, type CheckAbility, FINALES, type Quest, QUESTS, type Scene, SCENES } from "./adventure_data.ts";
 import {
+  bestKit,
+  bonusText,
+  type Carried,
+  chapterDrop,
+  findItem,
+  type Item,
+  itemText,
+  kitBonus,
+  kitHearts,
+  PACK_SIZE,
+  packOverflow,
+  PRICE,
+  sellPrice,
+  shopStock,
+  RARITY_ICON,
+  SLOT_ICON,
+  SLOTS,
+} from "./adventure_items.ts";
+import {
   addAdventureProgress,
+  addToPack,
+  getPack,
+  removeFromPack,
+  setEquipped,
   type AdventureSession,
   claimAdventureChapter,
   countRunningAdventures,
@@ -97,12 +121,14 @@ type Hero = Pick<Character, "scores" | "proficiency" | "cls" | "level">;
 /** The ability a check really uses for this hero ("ATK" → their attack stat). */
 export const realAbility = (c: Hero, a: CheckAbility): Ability => (a === "ATK" ? attackAbility(c) : a);
 
-/** d20 bonus for a check: ability modifier + proficiency. */
-export const checkBonus = (c: Hero, a: CheckAbility) => modifier(Number(c.scores?.[realAbility(c, a)] ?? 10)) + Number(c.proficiency ?? 2);
+/** d20 bonus for a check: ability modifier + proficiency + equipped adventure gear. */
+export const checkBonus = (c: Hero, a: CheckAbility, kit: Item[] = []) =>
+  modifier(Number(c.scores?.[realAbility(c, a)] ?? 10)) + Number(c.proficiency ?? 2) + kitBonus(kit, a, realAbility(c, a));
 
 /** The approach (0 or 1) the hero takes when the viewer doesn't pick: the
- * one with the better bonus, the first on a tie. */
-export const autoPick = (c: Hero, scene: Scene) => (checkBonus(c, scene.options[1].ability) > checkBonus(c, scene.options[0].ability) ? 1 : 0);
+ * one with the better bonus (gear included), the first on a tie. */
+export const autoPick = (c: Hero, scene: Scene, kit: Item[] = []) =>
+  checkBonus(c, scene.options[1].ability, kit) > checkBonus(c, scene.options[0].ability, kit) ? 1 : 0;
 
 /** Check DC: 12 for a scene, 14 for the finale, +1 per 4 levels (the same
  * rate proficiency grows), so the odds stay about the same as heroes level. */
@@ -122,11 +148,11 @@ export interface ChapterRoll {
 }
 
 /** Rolls one chapter. `pick` is the viewer's 1/2, or 0 to let the hero decide. */
-export function rollChapter(c: Hero, scene: Scene, pick: number, finale: boolean, rng: Rng = Math.random): ChapterRoll {
-  const option = pick === 1 || pick === 2 ? pick - 1 : autoPick(c, scene);
+export function rollChapter(c: Hero, scene: Scene, pick: number, finale: boolean, rng: Rng = Math.random, kit: Item[] = []): ChapterRoll {
+  const option = pick === 1 || pick === 2 ? pick - 1 : autoPick(c, scene, kit);
   const a = scene.options[option].ability;
   const roll = randInt(20, rng) + 1;
-  const bonus = checkBonus(c, a);
+  const bonus = checkBonus(c, a, kit);
   const total = roll + bonus;
   const dc = checkDc(c.level, finale);
   const crit = roll === 20;
@@ -142,9 +168,44 @@ export function rewardCr(level: number, big: boolean): string {
   return CR_STEPS[Math.min(CR_STEPS.length - 1, base + (big ? 2 : 0))];
 }
 
-export const hearts = (grit: number) => "❤️".repeat(Math.max(0, grit)) + "🖤".repeat(Math.max(0, START_GRIT - grit));
+export const hearts = (grit: number, max = START_GRIT) => "❤️".repeat(Math.max(0, grit)) + "🖤".repeat(Math.max(0, max - grit));
 const signed = (n: number) => (n >= 0 ? `+${n}` : `${n}`);
-const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
+
+// ── Gear: auto-equip and auto-pickup ──
+
+/** The worn items. */
+export const equippedOf = (pack: Carried[]) => pack.filter((c) => c.equipped).map((c) => c.item);
+
+/** Wears the best item in each slot; returns the items newly put on. */
+export async function autoEquip(broadcasterId: string, username: string): Promise<Item[]> {
+  const pack = await getPack(broadcasterId, username);
+  const kit = bestKit(pack);
+  const changed = pack.some((c) => c.equipped !== kit.has(c.key));
+  if (changed) await setEquipped(broadcasterId, username, kit);
+  return pack.filter((c) => kit.has(c.key) && !c.equipped).map((c) => c.item);
+}
+
+/** Picks up a found item: into the pack (dropping the worst unworn item if
+ * it's full, or leaving the new one behind if that's the worst), then
+ * re-equips. Returns the chat note. */
+export async function takeItem(broadcasterId: string, username: string, item: Item): Promise<string> {
+  const pack = await getPack(broadcasterId, username);
+  const incoming: Carried = { key: Number.MAX_SAFE_INTEGER, item, equipped: false };
+  const overflow = packOverflow(pack, incoming);
+  const found = `🎁 ${RARITY_ICON[item.rarity]} ${item.name}`;
+  if (overflow === incoming) return `${found} left behind (pack full).`;
+  if (overflow) await removeFromPack(broadcasterId, username, overflow.key);
+  await addToPack(broadcasterId, username, item.id);
+  const worn = await autoEquip(broadcasterId, username);
+  const on = worn.includes(item) ? " equipped!" : " packed.";
+  return `${found}${on}${overflow ? ` Dropped ${overflow.item.name}.` : ""}`;
+}
+
+/** The pack in the order !adventure inv numbers it: worn (weapon, armor, trinket), then the rest, oldest first. */
+export function inventoryOrder(pack: Carried[]): Carried[] {
+  const worn = SLOTS.map((s) => pack.find((c) => c.equipped && c.item.slot === s)).filter((c): c is Carried => !!c);
+  return [...worn, ...pack.filter((c) => !worn.includes(c))];
+}
 const waitText = (ms: number) => `${Math.max(1, Math.ceil(ms / MIN))}m`;
 
 /** "!adventure 1 = read the runes (INT) · !adventure 2 = put a shoulder into it (STR)" */
@@ -153,12 +214,17 @@ function choiceText(c: Hero, scene: Scene, quest: Quest, hero: string): string {
   return scene.options.map(opt).join(" · ");
 }
 
-/** The "what's next" tail of an update: the coming scene and its choices. */
-export function nextUpText(c: Hero, plan: Plan, chapterIndex: number, hero: string, inMs: number): string {
+/** The "what's next" tail of an update: the coming scene and its choices
+ * (`brief`: the choices only, for an update that would otherwise be too long). */
+export function nextUpText(c: Hero, plan: Plan, chapterIndex: number, hero: string, inMs: number, brief = false): string {
   const quest = QUESTS[plan.quest];
   const scene = sceneAt(plan, chapterIndex);
-  return `Next (${chapterIndex + 1}/${CHAPTERS}): ${fill(scene.setup, quest, hero)} ${choiceText(c, scene, quest, hero)} — or ${hero} decides in ~${waitText(inMs)}.`;
+  const setup = brief ? `${scene.title}.` : fill(scene.setup, quest, hero);
+  return `Next (${chapterIndex + 1}/${CHAPTERS}): ${setup} ${choiceText(c, scene, quest, hero)} — or your hero decides in ~${waitText(inMs)}.`;
 }
+
+/** One chat message's worth. */
+export const CHAT_MAX = 500;
 
 /** One resolved chapter as text: "Rope Bridge (2/5): Mira crosses slow and
  * careful — DEX 🎲14+5=19 vs DC 12 ✔ steps light as a cat…" */
@@ -212,7 +278,8 @@ export async function settleAdventure(
     const index = s.chapter;
     const finale = index >= CHAPTERS - 1;
     const scene = sceneAt(plan, index);
-    const r = rollChapter(hero, scene, s.pick, finale, rng);
+    const kit = equippedOf(await getPack(bid, username));
+    const r = rollChapter(hero, scene, s.pick, finale, rng, kit);
     let xp = 0;
     let copper = 0;
     if (r.success) {
@@ -226,8 +293,11 @@ export async function settleAdventure(
     }
     const gritLost = r.success ? 0 : r.fumble ? 2 : 1;
     const line = chapterLine(r, scene, quest, name, index + 1);
-    lines.push(line + (xp || copper ? ` ${rewardsText(xp, copper)}.` : ""));
-    await addAdventureProgress(bid, username, { success: r.success, gritLost, xp, copper, levels: leveledTo ? 1 : 0, line });
+    // Loot: sometimes on a passed check, always on a nat 20 or a won finale; picked up and worn automatically.
+    const found = chapterDrop(r.success, finale || r.crit, rng);
+    const drop = found ? ` ${await takeItem(bid, username, found)}` : "";
+    lines.push(line + (xp || copper ? ` ${rewardsText(xp, copper)}.` : "") + drop);
+    await addAdventureProgress(bid, username, { success: r.success, gritLost, xp, copper, levels: leveledTo ? 1 : 0, line: line + drop });
     s = (await getAdventure(bid, username)) ?? s;
     if (finale) ended = r.success ? "won" : "fled";
     else if (s.grit <= 0) ended = "fallen";
@@ -240,18 +310,22 @@ export async function settleAdventure(
   const totals = `${s.successes}/${s.chapter} checks passed, ${rewardsText(s.total_xp, s.total_copper)}`;
   const level = leveledTo ? ` 🎉 Leveled up to ${leveledTo}!` : "";
   let tail: string;
+  let briefTail = "";
   if (ended === "won") tail = `🏆 "${quest.title}" complete! ${totals}.${level}`;
   else if (ended === "fled") tail = `🏳️ "${quest.title}" ends in retreat: ${totals}.${level}`;
   else if (ended === "fallen") tail = `💀 Out of hearts, ${name} limps home. "${quest.title}" ends at chapter ${s.chapter}/${CHAPTERS}: ${totals}.${level}`;
   else if (ended === "stopped") tail = `🏠 ${name} heads home from "${quest.title}" after ${s.chapter}/${CHAPTERS} chapters: ${totals}.`;
   else {
     hero ??= await getCharacter(username, bid);
-    tail = `${hearts(s.grit)}${level}` + (hero ? ` ${nextUpText(hero, plan, s.chapter, name, s.next_at - now)}` : "");
+    tail = `${hearts(s.grit, s.max_grit)}${level}` + (hero ? ` ${nextUpText(hero, plan, s.chapter, name, s.next_at - now)}` : "");
+    briefTail = `${hearts(s.grit, s.max_grit)}${level}` + (hero ? ` ${nextUpText(hero, plan, s.chapter, name, s.next_at - now, true)}` : "");
   }
   const head = `📜 @${name} `;
-  const text = `${head}${lines.join(" ")} ${tail}`.replace(/\s+/g, " ").trim();
+  const squash = (t: string) => t.replace(/\s+/g, " ").trim();
+  let text = squash(`${head}${lines.join(" ")} ${tail}`);
+  if (text.length > CHAT_MAX && briefTail) text = squash(`${head}${lines.join(" ")} ${briefTail}`);
   const recent = lines.length ? `${lines[lines.length - 1]}${lines.length > 1 ? ` (+${lines.length - 1} earlier)` : ""} ` : "";
-  const summary = `${head}${recent}${ended ? tail : `${hearts(s.grit)}${level} Next up: chapter ${s.chapter + 1}/${CHAPTERS} — !adventure status for your choices.`}`;
+  const summary = `${head}${recent}${ended ? tail : `${hearts(s.grit, s.max_grit)}${level} Next up: chapter ${s.chapter + 1}/${CHAPTERS} — !adventure status for your choices.`}`;
   return { text, summary: summary.replace(/\s+/g, " ").trim(), done: !!ended };
 }
 
@@ -266,9 +340,10 @@ export async function handleAdventureCommand(
   display: string,
   broadcasterId: string,
 ): Promise<boolean> {
-  const m = chatMessage.trim().match(/^!adventure(?:\s+(\S+).*)?$/i);
+  const m = chatMessage.trim().match(/^!adventure(?:\s+(\S+)(?:\s+(.*))?)?$/i);
   if (!m) return false;
   const arg = (m[1] ?? "").toLowerCase();
+  const rest = (m[2] ?? "").trim();
   const user = chatter.toLowerCase();
   const say = (text: string) => sendChatMessages(`@${display} ${text}`, broadcasterId, { ai: false });
   const now = Date.now();
@@ -282,6 +357,11 @@ export async function handleAdventureCommand(
     if (report && (!arg || arg === "status")) return true; // that update already says where things stand
   }
   const running = session && session.finished_at === 0 ? session : null;
+
+  if (arg === "shop" || arg === "store") return await showShop(display, broadcasterId), true;
+  if (arg === "buy") return await buyItem(rest, user, display, broadcasterId), true;
+  if (arg === "sell") return await sellItem(rest, user, display, broadcasterId), true;
+  if (["inv", "inventory", "bag", "pack", "gear", "kit"].includes(arg)) return await showInventory(user, display, broadcasterId), true;
 
   if (arg === "stop" || arg === "end" || arg === "quit") {
     if (!running) {
@@ -302,10 +382,11 @@ export async function handleAdventureCommand(
     const quest = QUESTS[plan.quest];
     const scene = sceneAt(plan, running.chapter);
     const c = await getCharacter(user, broadcasterId);
+    const kit = equippedOf(await getPack(broadcasterId, user));
     const a = scene.options[Number(arg) - 1];
     await setAdventurePick(broadcasterId, user, Number(arg));
     await say(
-      `got it — at ${scene.title} your hero ${fill(a.label, quest, display)}${c ? ` (${realAbility(c, a.ability)} ${signed(checkBonus(c, a.ability))})` : ""}, in ~${
+      `got it — at ${scene.title} your hero ${fill(a.label, quest, display)}${c ? ` (${realAbility(c, a.ability)} ${signed(checkBonus(c, a.ability, kit))})` : ""}, in ~${
         waitText(running.next_at - now)
       }.`,
     );
@@ -332,7 +413,7 @@ export async function handleAdventureCommand(
     const scene = sceneAt(plan, running.chapter);
     const pick = running.pick ? `you picked ${running.pick} (${fill(scene.options[running.pick - 1].label, quest, display)})` : "";
     await say(
-      `📜 "${quest.title}" — ${running.chapter}/${CHAPTERS} chapters done, ${hearts(running.grit)}, ${running.successes} checks passed, ${
+      `📜 "${quest.title}" — ${running.chapter}/${CHAPTERS} chapters done, ${hearts(running.grit, running.max_grit)}, ${running.successes} checks passed, ${
         rewardsText(running.total_xp, running.total_copper)
       }. ${c ? nextUpText(c, plan, running.chapter, display, running.next_at - now) : ""}${pick ? ` (${pick})` : ""} !adventure stop to head home.`,
     );
@@ -340,7 +421,7 @@ export async function handleAdventureCommand(
   }
 
   if (arg) {
-    await say("try !adventure (start), !adventure status, !adventure 1 / 2 (pick how your hero tackles the next scene) or !adventure stop.");
+    await say("try !adventure (start), !adventure status, !adventure 1 / 2 (pick how your hero tackles the next scene), !adventure stop, !adventure shop, !adventure buy <#>, !adventure sell <#> or !adventure inv.");
     return true;
   }
 
@@ -360,6 +441,9 @@ export async function handleAdventureCommand(
   }
   const plan = makePlan();
   const quest = QUESTS[plan.quest];
+  await autoEquip(broadcasterId, user);
+  const kit = equippedOf(await getPack(broadcasterId, user));
+  const maxGrit = START_GRIT + kitHearts(kit);
   await createAdventure({
     broadcaster_id: broadcasterId,
     username: user,
@@ -369,7 +453,8 @@ export async function handleAdventureCommand(
     chapter: 0,
     plan: JSON.stringify(plan),
     pick: 0,
-    grit: START_GRIT,
+    grit: maxGrit,
+    max_grit: maxGrit,
     successes: 0,
     total_xp: 0,
     total_copper: 0,
@@ -378,11 +463,94 @@ export async function handleAdventureCommand(
     finished_at: 0,
     outcome: "",
   });
-  const intro = `📜 @${display} begins "${quest.title}": ${fill(quest.hook, quest, display)} ${hearts(START_GRIT)}`;
+  const intro = `📜 @${display} begins "${quest.title}": ${fill(quest.hook, quest, display)} ${hearts(maxGrit, maxGrit)}`;
   const next = nextUpText(c, plan, 0, display, CHAPTER_MS);
   await sendChatMessages(`${intro} ${next}`, broadcasterId, {
     ai: false,
     summary: `${intro} ${CHAPTERS} chapters, one every ~${waitText(CHAPTER_MS)} — !adventure status for your choices.`,
   });
   return true;
+}
+
+// ── Shop and inventory ──
+
+async function showShop(display: string, broadcasterId: string) {
+  const { items, restockInMs } = shopStock(broadcasterId);
+  const list = items.map((i, n) => `${n + 1}. ${itemText(i)} ${formatCoins(PRICE[i.rarity])}`).join(" · ");
+  const coinOff = !(await isPointsEnabled(broadcasterId)) ? " (Coin is off in this channel, so nothing can be bought.)" : "";
+  await sendChatMessages(
+    `@${display} 🛒 Adventure shop, restocks in ${waitText(restockInMs)}: ${list} — !adventure buy <#>. Gear only counts on adventures, and the best in each slot is worn automatically.${coinOff}`,
+    broadcasterId,
+    { ai: false, summary: `@${display} 🛒 Adventure shop: ${items.length} wares, restocks in ${waitText(restockInMs)} — !adventure buy <#>.` },
+  );
+}
+
+async function buyItem(query: string, user: string, display: string, broadcasterId: string) {
+  const say = (text: string) => sendChatMessages(`@${display} ${text}`, broadcasterId, { ai: false });
+  if (!(await isPointsEnabled(broadcasterId))) {
+    await say("the adventure shop takes coin, and coin is off in this channel.");
+    return;
+  }
+  const { items } = shopStock(broadcasterId);
+  const item = findItem(items, query, (i) => i.name);
+  if (!item) {
+    await say(query ? `the shop has nothing called "${query}" — !adventure shop shows what's for sale.` : "buy what? !adventure buy <#> — see !adventure shop.");
+    return;
+  }
+  const pack = await getPack(broadcasterId, user);
+  if (pack.length >= PACK_SIZE) {
+    await say(`your pack is full (${PACK_SIZE} items) — !adventure sell <#> something first.`);
+    return;
+  }
+  const price = PRICE[item.rarity];
+  if (!(await trySpend(broadcasterId, user, price))) {
+    const have = (await getBalance(broadcasterId, user))?.balance ?? 0;
+    await say(`${item.name} costs ${formatCoins(price)} — you have ${formatCoins(have)}.`);
+    return;
+  }
+  await addToPack(broadcasterId, user, item.id);
+  const worn = await autoEquip(broadcasterId, user);
+  const left = (await getBalance(broadcasterId, user))?.balance ?? 0;
+  const on = worn.includes(item) ? "equipped!" : `into the pack (your ${SLOT_ICON[item.slot]} is better).`;
+  await say(`🛒 bought ${itemText(item)} for ${formatCoins(price)} — ${on} (${formatCoins(left)} left)`);
+}
+
+async function sellItem(query: string, user: string, display: string, broadcasterId: string) {
+  const say = (text: string) => sendChatMessages(`@${display} ${text}`, broadcasterId, { ai: false });
+  if (!(await isPointsEnabled(broadcasterId))) {
+    await say("nobody's buying — coin is off in this channel.");
+    return;
+  }
+  const order = inventoryOrder(await getPack(broadcasterId, user));
+  const c = findItem(order, query, (x) => x.item.name);
+  if (!c) {
+    await say(query ? `you aren't carrying "${query}" — !adventure inv shows your gear.` : "sell what? !adventure sell <#> — see !adventure inv.");
+    return;
+  }
+  if (!(await removeFromPack(broadcasterId, user, c.key))) return;
+  const paid = sellPrice(c.item);
+  await adjustBalance(broadcasterId, user, display, paid);
+  const worn = await autoEquip(broadcasterId, user);
+  await say(`sold ${c.item.name} for ${formatCoins(paid)}.${worn.length ? ` Now wearing ${worn.map((i) => i.name).join(", ")}.` : ""}`);
+}
+
+async function showInventory(user: string, display: string, broadcasterId: string) {
+  await autoEquip(broadcasterId, user);
+  const order = inventoryOrder(await getPack(broadcasterId, user));
+  if (!order.length) {
+    await sendChatMessages(`@${display} 🎒 your pack is empty. Adventures turn up gear, or browse !adventure shop.`, broadcasterId, { ai: false });
+    return;
+  }
+  const worn = order.filter((c) => c.equipped);
+  const wornText = SLOTS.map((slot) => {
+    const n = order.findIndex((c) => c.equipped && c.item.slot === slot);
+    return n < 0 ? `${SLOT_ICON[slot]} —` : `${SLOT_ICON[slot]} ${n + 1}. ${order[n].item.name} (${bonusText(order[n].item)})`;
+  }).join(" · ");
+  const packed = order.slice(worn.length).map((c, i) => `${worn.length + i + 1}. ${c.item.name} (${bonusText(c.item)})`).join(" · ");
+  const hearts = kitHearts(worn.map((c) => c.item));
+  await sendChatMessages(
+    `@${display} 🎒 Worn: ${wornText}${hearts ? ` (+${hearts}❤️ per adventure)` : ""} | Pack ${order.length}/${PACK_SIZE}: ${packed || "nothing else"} — !adventure sell <#>.`,
+    broadcasterId,
+    { ai: false, summary: `@${display} 🎒 ${order.length}/${PACK_SIZE} items, wearing ${worn.map((c) => c.item.name).join(", ")}.` },
+  );
 }

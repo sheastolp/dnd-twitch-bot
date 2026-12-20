@@ -657,7 +657,7 @@ async function handleNotification(body: any): Promise<Response | void> {
     }
     await sendChatMessage(`@${display} GuildScribe is disconnecting from this channel${purge ? " and purging its stored guild data" : ""}.`, broadcasterId);
     await purgeAutohuntData(broadcasterId); // hunts stop with the bot, purge or not
-    await purgeAdventureData(broadcasterId); // and so do adventures
+    await purgeAdventureData(broadcasterId, purge); // and so do adventures (gear only goes with a purge)
     await purgeHuntCooldownData(broadcasterId, purge);
     await purgeWildShapeData(broadcasterId);
     await purgeRaidData(broadcasterId, purge);

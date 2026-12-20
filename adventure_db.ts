@@ -4,6 +4,7 @@
 // measured from finished_at. Usernames are stored lowercase.
 
 import { sqlite } from "./sqlite.ts";
+import { type Carried, itemById } from "./adventure_items.ts";
 
 export interface AdventureSession {
   broadcaster_id: string;
@@ -20,6 +21,8 @@ export interface AdventureSession {
   pick: number;
   /** Hearts left; a failed check costs one, and none left ends the adventure. */
   grit: number;
+  /** Hearts at the start (3, plus any from equipped gear). */
+  max_grit: number;
   successes: number;
   total_xp: number;
   total_copper: number;
@@ -38,13 +41,22 @@ export async function ensureAdventureTables() {
       broadcaster_id TEXT NOT NULL, username TEXT NOT NULL, display_name TEXT NOT NULL,
       started_at INTEGER NOT NULL, next_at INTEGER NOT NULL,
       chapter INTEGER NOT NULL DEFAULT 0, plan TEXT NOT NULL, pick INTEGER NOT NULL DEFAULT 0,
-      grit INTEGER NOT NULL DEFAULT 3, successes INTEGER NOT NULL DEFAULT 0,
+      grit INTEGER NOT NULL DEFAULT 3, max_grit INTEGER NOT NULL DEFAULT 3, successes INTEGER NOT NULL DEFAULT 0,
       total_xp INTEGER NOT NULL DEFAULT 0, total_copper INTEGER NOT NULL DEFAULT 0,
       levels_gained INTEGER NOT NULL DEFAULT 0, log TEXT NOT NULL DEFAULT '',
       finished_at INTEGER NOT NULL DEFAULT 0, outcome TEXT NOT NULL DEFAULT '',
       PRIMARY KEY (broadcaster_id, username)
     )`,
   );
+  // Adventure gear (adventure_items.ts): one row per carried item.
+  await sqlite.execute(
+    `CREATE TABLE IF NOT EXISTS adventure_items (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      broadcaster_id TEXT NOT NULL, username TEXT NOT NULL, item_id TEXT NOT NULL,
+      equipped INTEGER NOT NULL DEFAULT 0, got_at INTEGER NOT NULL
+    )`,
+  );
+  await sqlite.execute("CREATE INDEX IF NOT EXISTS adventure_items_owner ON adventure_items (broadcaster_id, username)");
 }
 
 function rowToSession(r: any): AdventureSession {
@@ -58,6 +70,7 @@ function rowToSession(r: any): AdventureSession {
     plan: String(r.plan),
     pick: Number(r.pick),
     grit: Number(r.grit),
+    max_grit: Number(r.max_grit ?? 3),
     successes: Number(r.successes),
     total_xp: Number(r.total_xp),
     total_copper: Number(r.total_copper),
@@ -88,12 +101,12 @@ export async function countRunningAdventures(broadcasterId: string): Promise<num
 export async function createAdventure(s: AdventureSession) {
   await sqlite.execute(
     `INSERT OR REPLACE INTO adventure_sessions
-      (broadcaster_id, username, display_name, started_at, next_at, chapter, plan, pick, grit, successes,
+      (broadcaster_id, username, display_name, started_at, next_at, chapter, plan, pick, grit, max_grit, successes,
        total_xp, total_copper, levels_gained, log, finished_at, outcome)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     [
       s.broadcaster_id, s.username.toLowerCase(), s.display_name, s.started_at, s.next_at, s.chapter, s.plan, s.pick,
-      s.grit, s.successes, s.total_xp, s.total_copper, s.levels_gained, s.log, s.finished_at, s.outcome,
+      s.grit, s.max_grit, s.successes, s.total_xp, s.total_copper, s.levels_gained, s.log, s.finished_at, s.outcome,
     ],
   );
 }
@@ -159,7 +172,57 @@ export async function getDueAdventures(now: number): Promise<Array<AdventureSess
   return res.rows.map((r: any) => ({ ...rowToSession(r), is_live: Number(r.is_live ?? 0) }));
 }
 
-/** `!dndbot leave` (purge or not): adventures stop with the bot. */
-export async function purgeAdventureData(broadcasterId: string) {
+// ── Gear ──
+
+/** Everything a hero carries, oldest first (items no longer in the catalog are skipped). */
+export async function getPack(broadcasterId: string, username: string): Promise<Carried[]> {
+  const res = await sqlite.execute(
+    "SELECT id, item_id, equipped FROM adventure_items WHERE broadcaster_id = ? AND username = ? ORDER BY id ASC",
+    [broadcasterId, username.toLowerCase()],
+  );
+  const out: Carried[] = [];
+  for (const r of res.rows as any[]) {
+    const item = itemById(String(r.item_id));
+    if (item) out.push({ key: Number(r.id), item, equipped: Number(r.equipped) === 1 });
+  }
+  return out;
+}
+
+/** Adds an item (unequipped); returns its row key. */
+export async function addToPack(broadcasterId: string, username: string, itemId: string, at = Date.now()): Promise<number> {
+  await sqlite.execute(
+    "INSERT INTO adventure_items (broadcaster_id, username, item_id, equipped, got_at) VALUES (?,?,?,0,?)",
+    [broadcasterId, username.toLowerCase(), itemId, at],
+  );
+  const res = await sqlite.execute(
+    "SELECT MAX(id) AS id FROM adventure_items WHERE broadcaster_id = ? AND username = ?",
+    [broadcasterId, username.toLowerCase()],
+  );
+  return Number(res.rows[0]?.id ?? 0);
+}
+
+/** Removes one carried item; false if it was already gone (so it can't be sold twice). */
+export async function removeFromPack(broadcasterId: string, username: string, key: number): Promise<boolean> {
+  const res = await sqlite.execute(
+    "DELETE FROM adventure_items WHERE id = ? AND broadcaster_id = ? AND username = ?",
+    [key, broadcasterId, username.toLowerCase()],
+  );
+  const affected = (res as any).rowsAffected;
+  return typeof affected === "number" ? affected > 0 : true;
+}
+
+/** Marks exactly `keys` as equipped. */
+export async function setEquipped(broadcasterId: string, username: string, keys: Set<number>) {
+  const ids = [...keys];
+  await sqlite.execute(
+    `UPDATE adventure_items SET equipped = CASE WHEN id IN (${ids.map(() => "?").join(",") || "NULL"}) THEN 1 ELSE 0 END
+     WHERE broadcaster_id = ? AND username = ?`,
+    [...ids, broadcasterId, username.toLowerCase()],
+  );
+}
+
+/** `!dndbot leave`: adventures stop with the bot; gear is kept unless it's a purge. */
+export async function purgeAdventureData(broadcasterId: string, purge = false) {
   await sqlite.execute("DELETE FROM adventure_sessions WHERE broadcaster_id = ?", [broadcasterId]);
+  if (purge) await sqlite.execute("DELETE FROM adventure_items WHERE broadcaster_id = ?", [broadcasterId]);
 }
