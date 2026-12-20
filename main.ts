@@ -930,7 +930,7 @@ async function handleNotification(body: any): Promise<Response | void> {
   if (await handleNickCommand(chatMessage, chatter, display, broadcasterId, isModerator)) return new Response("OK");
   if (await handleBoonCommand(chatMessage, chatter, display, broadcasterId, isModerator)) return new Response("OK");
   if (await handleAutohuntCommand(chatMessage, chatter, display, broadcasterId)) return new Response("OK");
-  if (await handleAdventureCommand(chatMessage, chatter, display, broadcasterId)) return new Response("OK");
+  if (await handleAdventureCommand(chatMessage, chatter, display, broadcasterId, isModerator)) return new Response("OK");
   // Hunt and Hoard (hoard.ts), under "Monster hunts": its words fall through when
   // it's off or the channel has its own custom command of the same name.
   if (await handleHoardCommand(chatMessage, chatter, display, broadcasterId)) return new Response("OK");

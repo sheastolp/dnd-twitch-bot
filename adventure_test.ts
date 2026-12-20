@@ -19,6 +19,7 @@ const { sqlite } = await import("./sqlite.ts");
 const db = await import("./adventure_db.ts");
 await ensureTables();
 await db.ensureAdventureTables();
+await (await import("./channel_options.ts")).ensureChannelOptionTables();
 await (await import("./points_db.ts")).ensurePointsTables();
 
 const seq = (...xs: number[]) => { let i = 0; return () => xs[i++ % xs.length]; };
@@ -102,14 +103,16 @@ Deno.test("every update and start message fits in one chat message", () => {
             })
             : [
               r.success
-                ? `🏆 "${QUESTS[q].title}" complete! 5/5 checks passed, +1200 XP, 🪙 +12 gp 5 sp 5 cp. 🎉 Leveled up to 12!`
-                : `🏳️ "${QUESTS[q].title}" ends in retreat: 4/5 checks passed, +1200 XP, 🪙 +12 gp 5 sp 5 cp. 🎉 Leveled up to 12!`,
+                ? `🏆 "${QUESTS[q].title}" complete! 5/5 checks passed, +1200 XP, 🪙 +12 gp 5 sp 5 cp. 🎉 Leveled up to 12! ⏳ 10m rest.`
+                : `🏳️ "${QUESTS[q].title}" ends in retreat: 4/5 checks passed, +1200 XP, 🪙 +12 gp 5 sp 5 cp. 🎉 Leveled up to 12! ⏳ 10m rest.`,
             ];
           const text = tails.map((t) => `📜 @${name} ${line} ${t}`).sort((a, b) => b.length - a.length)[0];
           if (text.length > longest) [longest, worst] = [text.length, text];
         }
       }
-      const intro = `📜 @${name} begins "${QUESTS[q].title}": ${A.fill(QUESTS[q].hook, QUESTS[q], name)} ❤️❤️❤️ ${A.nextUpText(c, plan, 0, name, 180_000)}`;
+      const head = `📜 @${name} begins "${QUESTS[q].title}": ${A.fill(QUESTS[q].hook, QUESTS[q], name)} ❤️❤️❤️`;
+      let intro = `${head} ${A.nextUpText(c, plan, 0, name, 180_000)}`;
+      if (intro.length > A.CHAT_MAX) intro = `${head} ${A.nextUpText(c, plan, 0, name, 180_000, true)}`;
       if (intro.length > longest) [longest, worst] = [intro.length, intro];
     }
   }
@@ -125,12 +128,12 @@ Deno.test("a quest resolves chapter by chapter and pays as it goes", async () =>
   await db.createAdventure({
     broadcaster_id: CH, username: "mira", display_name: "Mira", started_at: now, next_at: now - 1, chapter: 0,
     plan: JSON.stringify(plan), pick: 0, grit: A.START_GRIT, max_grit: A.START_GRIT, successes: 0, total_xp: 0, total_copper: 0,
-    levels_gained: 0, log: "", finished_at: 0, outcome: "",
+    levels_gained: 0, log: "", finished_at: 0, outcome: "", hunt: 0,
   });
   const s0 = (await db.getAdventure(CH, "mira"))!;
   const r1 = (await A.settleAdventure(s0, { now, rng: seq(d20(15)) }))!;
   assertMatch(r1.text, /^📜 @Mira The Rope Bridge \(1\/5\): Mira .* ✔ .*\+\d+ XP/);
-  assertMatch(r1.text, /Next \(2\/5\): An iron door/);
+  assertMatch(r1.text, /Next \(2\/5\) in ~3m: An iron door/);
   assert(!r1.done);
   // Not due yet: nothing happens, and the claim can't be taken twice.
   assertEquals(await A.settleAdventure(s0, { now, rng: seq(d20(15)) }), null);
@@ -158,7 +161,7 @@ Deno.test("out of hearts ends the adventure early; stop keeps what was earned", 
   const base = {
     broadcaster_id: CH, username: "bob", display_name: "Bob", started_at: now, next_at: now - 1, chapter: 0,
     plan: JSON.stringify({ quest: 2, scenes: [0, 1, 2, 3], finale: 1 }), pick: 0, grit: A.START_GRIT, max_grit: A.START_GRIT, successes: 0,
-    total_xp: 0, total_copper: 0, levels_gained: 0, log: "", finished_at: 0, outcome: "",
+    total_xp: 0, total_copper: 0, levels_gained: 0, log: "", finished_at: 0, outcome: "", hunt: 0,
   };
   await db.createAdventure(base);
   const r = (await A.settleAdventure(base, { now: now + 60 * 60_000, rng: seq(d20(2)) }))!;
@@ -305,7 +308,7 @@ Deno.test("the sheet and the hall show adventures", async () => {
   await db.createAdventure({
     broadcaster_id: CH, username: "mira", display_name: "Mira", started_at: now, next_at: now + 60_000, chapter: 1,
     plan: JSON.stringify({ quest: 3, scenes: [0, 1, 2, 3], finale: 0 }), pick: 0, grit: 3, max_grit: 3, successes: 1,
-    total_xp: 0, total_copper: 0, levels_gained: 0, log: "", finished_at: 0, outcome: "",
+    total_xp: 0, total_copper: 0, levels_gained: 0, log: "", finished_at: 0, outcome: "", hunt: 0,
   });
   const d = doingFor((await channelClocks(CH, now))("mira", 1), now);
   assertEquals(d.kind, "adventuring");

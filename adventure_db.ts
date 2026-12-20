@@ -33,6 +33,9 @@ export interface AdventureSession {
   finished_at: number;
   /** How it ended: '' (running), 'won', 'fled', 'fallen', 'stopped'. */
   outcome: string;
+  /** 1 = the party also fights a monster from the channel's bestiary every
+   * chapter (!adventure hunt on|off), the way !autohunt does. */
+  hunt: number;
 }
 
 export async function ensureAdventureTables() {
@@ -45,6 +48,27 @@ export async function ensureAdventureTables() {
       total_xp INTEGER NOT NULL DEFAULT 0, total_copper INTEGER NOT NULL DEFAULT 0,
       levels_gained INTEGER NOT NULL DEFAULT 0, log TEXT NOT NULL DEFAULT '',
       finished_at INTEGER NOT NULL DEFAULT 0, outcome TEXT NOT NULL DEFAULT '',
+      PRIMARY KEY (broadcaster_id, username)
+    )`,
+  );
+  // Tables created before hunting along the road existed: those adventures keep going without it.
+  try {
+    await sqlite.execute("ALTER TABLE adventure_sessions ADD COLUMN hunt INTEGER NOT NULL DEFAULT 0");
+  } catch (_) {
+    /* column already exists */
+  }
+  // Party members riding along on someone else's adventure (the leader owns the session row).
+  await sqlite.execute(
+    `CREATE TABLE IF NOT EXISTS adventure_party (
+      broadcaster_id TEXT NOT NULL, username TEXT NOT NULL, display_name TEXT NOT NULL,
+      leader TEXT NOT NULL, joined_at INTEGER NOT NULL,
+      PRIMARY KEY (broadcaster_id, username)
+    )`,
+  );
+  // Open invitations (!adventure invite @name), one per invitee, until they expire.
+  await sqlite.execute(
+    `CREATE TABLE IF NOT EXISTS adventure_invites (
+      broadcaster_id TEXT NOT NULL, username TEXT NOT NULL, leader TEXT NOT NULL, expires_at INTEGER NOT NULL,
       PRIMARY KEY (broadcaster_id, username)
     )`,
   );
@@ -131,6 +155,7 @@ function rowToSession(r: any): AdventureSession {
     log: String(r.log ?? ""),
     finished_at: Number(r.finished_at ?? 0),
     outcome: String(r.outcome ?? ""),
+    hunt: Number(r.hunt ?? 0),
   };
 }
 
@@ -155,11 +180,11 @@ export async function createAdventure(s: AdventureSession) {
   await sqlite.execute(
     `INSERT OR REPLACE INTO adventure_sessions
       (broadcaster_id, username, display_name, started_at, next_at, chapter, plan, pick, grit, max_grit, successes,
-       total_xp, total_copper, levels_gained, log, finished_at, outcome)
-     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+       total_xp, total_copper, levels_gained, log, finished_at, outcome, hunt)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
     [
       s.broadcaster_id, s.username.toLowerCase(), s.display_name, s.started_at, s.next_at, s.chapter, s.plan, s.pick,
-      s.grit, s.max_grit, s.successes, s.total_xp, s.total_copper, s.levels_gained, s.log, s.finished_at, s.outcome,
+      s.grit, s.max_grit, s.successes, s.total_xp, s.total_copper, s.levels_gained, s.log, s.finished_at, s.outcome, s.hunt ? 1 : 0,
     ],
   );
 }
@@ -211,6 +236,87 @@ export async function finishAdventure(broadcasterId: string, username: string, o
     "UPDATE adventure_sessions SET finished_at = ?, outcome = ? WHERE broadcaster_id = ? AND username = ? AND finished_at = 0",
     [at, outcome, broadcasterId, username.toLowerCase()],
   );
+}
+
+export async function setAdventureHunt(broadcasterId: string, username: string, on: boolean) {
+  await sqlite.execute(
+    "UPDATE adventure_sessions SET hunt = ? WHERE broadcaster_id = ? AND username = ? AND finished_at = 0",
+    [on ? 1 : 0, broadcasterId, username.toLowerCase()],
+  );
+}
+
+/** Adds (or, negative, takes away) hearts: a party member joining or leaving.
+ * Never takes the last heart. */
+export async function adjustAdventureHearts(broadcasterId: string, leader: string, delta: number) {
+  await sqlite.execute(
+    `UPDATE adventure_sessions SET max_grit = MAX(1, max_grit + ?), grit = MAX(1, MIN(max_grit + ?, grit + ?))
+     WHERE broadcaster_id = ? AND username = ? AND finished_at = 0`,
+    [delta, delta, delta, broadcasterId, leader.toLowerCase()],
+  );
+}
+
+// ── Party ──
+
+export interface PartyMember {
+  username: string;
+  display_name: string;
+  leader: string;
+  joined_at: number;
+}
+
+/** The members riding along on `leader`'s adventure (not the leader), first to join first. */
+export async function getParty(broadcasterId: string, leader: string): Promise<PartyMember[]> {
+  const res = await sqlite.execute(
+    "SELECT username, display_name, leader, joined_at FROM adventure_party WHERE broadcaster_id = ? AND leader = ? ORDER BY joined_at ASC, username ASC",
+    [broadcasterId, leader.toLowerCase()],
+  );
+  return (res.rows as any[]).map((r) => ({ username: String(r.username), display_name: String(r.display_name), leader: String(r.leader), joined_at: Number(r.joined_at) }));
+}
+
+/** Whose adventure this viewer is riding along on, if any. */
+export async function getMembership(broadcasterId: string, username: string): Promise<PartyMember | null> {
+  const res = await sqlite.execute(
+    "SELECT username, display_name, leader, joined_at FROM adventure_party WHERE broadcaster_id = ? AND username = ?",
+    [broadcasterId, username.toLowerCase()],
+  );
+  const r = res.rows[0] as any;
+  return r ? { username: String(r.username), display_name: String(r.display_name), leader: String(r.leader), joined_at: Number(r.joined_at) } : null;
+}
+
+export async function addPartyMember(broadcasterId: string, leader: string, username: string, display: string, at: number) {
+  await sqlite.execute(
+    "INSERT OR REPLACE INTO adventure_party (broadcaster_id, username, display_name, leader, joined_at) VALUES (?,?,?,?,?)",
+    [broadcasterId, username.toLowerCase(), display, leader.toLowerCase(), at],
+  );
+}
+
+/** Removes one member; false if they weren't in a party. */
+export async function removePartyMember(broadcasterId: string, username: string): Promise<boolean> {
+  const res = await sqlite.execute("DELETE FROM adventure_party WHERE broadcaster_id = ? AND username = ?", [broadcasterId, username.toLowerCase()]);
+  const affected = (res as any).rowsAffected;
+  return typeof affected === "number" ? affected > 0 : true;
+}
+
+/** The adventure is over: everyone goes home, and its open invitations lapse. */
+export async function disbandParty(broadcasterId: string, leader: string) {
+  await sqlite.execute("DELETE FROM adventure_party WHERE broadcaster_id = ? AND leader = ?", [broadcasterId, leader.toLowerCase()]);
+  await sqlite.execute("DELETE FROM adventure_invites WHERE broadcaster_id = ? AND leader = ?", [broadcasterId, leader.toLowerCase()]);
+}
+
+export async function createInvite(broadcasterId: string, leader: string, username: string, expiresAt: number) {
+  await sqlite.execute(
+    "INSERT OR REPLACE INTO adventure_invites (broadcaster_id, username, leader, expires_at) VALUES (?,?,?,?)",
+    [broadcasterId, username.toLowerCase(), leader.toLowerCase(), expiresAt],
+  );
+}
+
+/** Takes this viewer's open invitation (once): the leader's name, or null. */
+export async function takeInvite(broadcasterId: string, username: string, now: number): Promise<string | null> {
+  const res = await sqlite.execute("SELECT leader, expires_at FROM adventure_invites WHERE broadcaster_id = ? AND username = ?", [broadcasterId, username.toLowerCase()]);
+  const r = res.rows[0] as any;
+  if (!r) return null;
+  await sqlite.execute("DELETE FROM adventure_invites WHERE broadcaster_id = ? AND username = ?", [broadcasterId, username.toLowerCase()]);
+  return Number(r.expires_at) > now ? String(r.leader) : null;
 }
 
 /** Running adventures with a chapter due, in connected channels. */
@@ -277,6 +383,8 @@ export async function setEquipped(broadcasterId: string, username: string, keys:
 /** `!dndbot leave`: adventures stop with the bot; gear is kept unless it's a purge. */
 export async function purgeAdventureData(broadcasterId: string, purge = false) {
   await sqlite.execute("DELETE FROM adventure_sessions WHERE broadcaster_id = ?", [broadcasterId]);
+  await sqlite.execute("DELETE FROM adventure_party WHERE broadcaster_id = ?", [broadcasterId]);
+  await sqlite.execute("DELETE FROM adventure_invites WHERE broadcaster_id = ?", [broadcasterId]);
   if (purge) {
     await sqlite.execute("DELETE FROM adventure_items WHERE broadcaster_id = ?", [broadcasterId]);
     await sqlite.execute("DELETE FROM adventure_records WHERE broadcaster_id = ?", [broadcasterId]);
