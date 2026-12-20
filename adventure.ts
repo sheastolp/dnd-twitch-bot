@@ -625,13 +625,25 @@ const SETTINGS: Record<string, string> = {
   max: "adventure.max", heroes: "adventure.max", limit: "adventure.max",
 };
 
-/** The menu of everything !adventure does, as two chat messages (each fits
- * in one: a longer reply would be cut down to a summary and a link). */
-export function menuText(t: { chapterMs: number; restMs: number }): [string, string] {
-  const rest = t.restMs > 0 ? `, then ${waitText(t.restMs)} rest` : "";
+/** The menu: every command typed out in full with what it does, grouped
+ * (quest, party, monsters, gear, mods). Each group is one chat message (a
+ * longer one is packed into several by packMessages, never cut to a link). */
+export function menuText(t: { chapterMs: number; restMs: number }): string[][] {
+  const rest = t.restMs > 0 ? `, then your hero rests ${waitText(t.restMs)}` : "";
   return [
-    `!adventure start — ${CHAPTERS} chapters, each resolves after ${waitText(t.chapterMs)} (≈${waitText(t.chapterMs * CHAPTERS)}${rest}) · status · 1 / 2 — pick or switch the next approach until it resolves · stop`,
-    `Party up: !adventure invite @name · join · leave (up to ${PARTY_MAX}) · Monsters: hunt on|off (a fight on the road each chapter) · autohunt [20m] · Gear: shop · buy # · sell # · drop # · inv · Mods: set`,
+    [
+      `⚔️ Quest: !adventure start = begin a quest (${CHAPTERS} chapters, each resolves after ${waitText(t.chapterMs)}, ≈${waitText(t.chapterMs * CHAPTERS)} in all${rest}).`,
+      "!adventure 1 or !adventure 2 = choose how the next scene is handled (change it any time before it resolves).",
+      "!adventure status = progress, hearts and the next choice. !adventure stop = head home early, keeping your rewards.",
+    ],
+    [
+      `🤝 Party: !adventure invite @name = bring a friend along (up to ${PARTY_MAX} heroes). !adventure join = accept an invite. !adventure leave = leave the party.`,
+      "🏹 Monsters: !adventure hunt on / !adventure hunt off = fight a monster on the road each chapter. !adventure autohunt 20m = send your hero hunting on its own.",
+    ],
+    [
+      "🎒 Gear: !adventure shop = see what's for sale. !adventure buy 2 = buy item 2. !adventure inv = your gear. !adventure sell 2 / !adventure drop 2 = sell or drop item 2.",
+      "⚙️ Mods: !adventure set chapter 2m / !adventure set rest 5m / !adventure set max 5.",
+    ],
   ];
 }
 
@@ -698,10 +710,14 @@ export async function handleAdventureCommand(
       }.`;
     } else if (own && own.finished_at + timings.restMs > now) where = `📜 Your hero is resting — ready for another adventure in ${waitText(own.finished_at + timings.restMs - now)}.`;
     else where = "📜 Your hero is ready for an adventure.";
-    const [core, more] = menuText(timings);
     const health = running ? hearts(running.grit, running.max_grit) : "";
-    await sendChatMessages(healthFirst(health, `@${display} ${where} ${core}`), broadcasterId, { ai: false });
-    await sendChatMessages(`📜 ${more}`, broadcasterId, { ai: false });
+    const [quest, ...others] = menuText(timings);
+    await postAdventureReport({
+      messages: packMessages([[healthFirst(health, `@${display} ${where} Adventure commands:`), ...quest], ...others]),
+      text: "",
+      summary: "",
+      done: false,
+    }, broadcasterId);
     return true;
   }
 

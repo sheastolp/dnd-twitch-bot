@@ -70,11 +70,12 @@ Deno.test("bare !adventure shows the menu and starts nothing; !adventure start d
   await channel(CH);
   await saveCharacter(hero("mira") as any, CH);
   const menu = await say(CH, "!adventure");
-  for (const word of ["!adventure start", "invite @name", "join", "leave", "hunt on|off", "autohunt", "shop", "inv", "stop"]) assert(menu.includes(word), `${word} in: ${menu}`);
-  assertMatch(menu, /ready for an adventure/);
-  assertMatch(menu, /5 chapters, each resolves after 3m \(≈15m, then 10m rest\)/);
-  assertEquals(sent.length, 2); // two messages, each short enough not to be cut to a link
-  assert(sent.every((m) => m.length <= 300), menu);
+  for (const cmd of ["!adventure start", "!adventure 1 or !adventure 2", "!adventure status", "!adventure stop", "!adventure invite @name", "!adventure join", "!adventure leave", "!adventure hunt on", "!adventure hunt off", "!adventure autohunt 20m", "!adventure shop", "!adventure buy 2", "!adventure inv", "!adventure sell 2", "!adventure drop 2", "!adventure set chapter 2m"]) {
+    assert(menu.includes(cmd), `${cmd} in: ${menu}`);
+  }
+  assertMatch(menu, /ready for an adventure\. Adventure commands:/);
+  assertMatch(menu, /5 chapters, each resolves after 3m, ≈15m in all, then your hero rests 10m/);
+  assert(sent.every((m) => m.length <= 300), menu); // each message whole, never cut down to a link
   assertEquals(await db.getAdventure(CH, "mira"), null);
 
   const start = await say(CH, "!adventure start");
@@ -110,7 +111,7 @@ Deno.test("mods change chapter length, rest and the limit; others can only look"
   assertMatch(await say(CH, "!adventure set max 3", "amod", true), /up to 3 adventures/);
   assertMatch(await say(CH, "!adventure set chapter 10s", "amod", true), /lowest allowed is 1m/);
   assertMatch(await say(CH, "!adventure set chapter default", "amod", true), /3m each/);
-  assertEquals(A.menuText({ chapterMs: 120_000, restMs: 0 })[0].includes("each resolves after 2m (≈10m)"), true);
+  assertEquals(A.menuText({ chapterMs: 120_000, restMs: 0 })[0][0].includes("each resolves after 2m, ≈10m in all)."), true);
 });
 
 Deno.test("the best member takes each check", () => {
