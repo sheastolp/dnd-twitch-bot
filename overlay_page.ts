@@ -171,7 +171,7 @@ const R={
     return s},
 };
 // "Recent battles": finished fights (battle_log.ts), newest first, with a win/loss tally.
-const KIND_ICON={hunt:"🐉",partyhunt:"🏹",autohunt:"⏳",raid:"☠️",duel:"⚔️",partyduel:"🛡️",rob:"🗡️"};
+const KIND_ICON={hunt:"🐉",partyhunt:"🏹",autohunt:"⏳",raid:"☠️",duel:"⚔️",partyduel:"🛡️",rob:"🗡️",adventure:"📜"};
 function ago(at){const m=Math.max(0,Math.floor((Date.now()-at)/60000));return m<1?"just now":m+"m ago"}
 function recentCard(rec,max){
   const pvp=r=>r.kind==="duel"||r.kind==="partyduel"||r.kind==="rob";

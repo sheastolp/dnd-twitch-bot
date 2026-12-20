@@ -24,6 +24,7 @@ import {
 import { noteWhisperSent, sendChatMessage } from "./twitch.ts";
 import { getReplyInitiator, sendWhisperParts, WHISPER_MAX } from "./whisper.ts";
 import { gearHpBonus } from "./gear.ts";
+import { baseScore } from "./gear_boost.ts";
 
 export function generateCharacter(username: string): Character {
   const race = pick(Object.keys(races));
@@ -179,8 +180,9 @@ export async function awardMonsterXp(
   let leveledTo: number | undefined;
   if (newLevel > c.level) {
     const classData = classes[c.cls];
-    const perLevelHp = Math.max(1, Math.floor(classData.hitDie / 2) + 1 + modifier(c.scores.CON));
-    const baseHp = Math.max(1, classData.hitDie + modifier(c.scores.CON));
+    // Max HP comes from the sheet's own CON, not worn adventure gear (gear_boost.ts).
+    const perLevelHp = Math.max(1, Math.floor(classData.hitDie / 2) + 1 + modifier(baseScore(c, "CON")));
+    const baseHp = Math.max(1, classData.hitDie + modifier(baseScore(c, "CON")));
     const oldHpMax = c.hpMax;
     c.level = newLevel;
     c.hpMax = baseHp + (newLevel - 1) * perLevelHp + gearHpBonus(c);
@@ -202,8 +204,8 @@ export async function adjustLevel(username: string, delta: number, broadcasterId
     return { error: delta > 0 ? ("max level" as const) : ("min level" as const) };
   }
   const classData = classes[c.cls];
-  const perLevelHp = Math.max(1, Math.floor(classData.hitDie / 2) + 1 + modifier(c.scores.CON));
-  const baseHp = Math.max(1, classData.hitDie + modifier(c.scores.CON));
+  const perLevelHp = Math.max(1, Math.floor(classData.hitDie / 2) + 1 + modifier(baseScore(c, "CON")));
+  const baseHp = Math.max(1, classData.hitDie + modifier(baseScore(c, "CON")));
   const oldHpMax = c.hpMax;
   c.level = newLevel;
   c.hpMax = baseHp + (newLevel - 1) * perLevelHp + gearHpBonus(c);

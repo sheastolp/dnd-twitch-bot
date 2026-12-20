@@ -16,6 +16,9 @@ import type { Ability } from "./types.ts";
 
 export type CheckAbility = Ability | "ATK";
 
+/** Chapters in a quest, the last being the finale. */
+export const CHAPTERS = 5;
+
 export interface Approach {
   /** What the hero does, after their name: "picks the lock". */
   label: string;

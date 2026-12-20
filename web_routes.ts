@@ -4,6 +4,7 @@
 // to keep files a manageable size. Returns null
 // when no route matched, so main.ts carries on to the EventSub webhook.
 
+import { adventureSheet } from "./adventure.ts";
 import { ensureOrrery } from "./orrery.ts";
 import { LEDGER_CSS, scrollDoc } from "./scroll_theme.ts";
 import { subscribeToAdBreaks } from "./adalerts.ts";
@@ -831,7 +832,8 @@ export async function handleWebRoute(req: Request, url: URL, path: string): Prom
     const c = await getCharacter(username.toLowerCase(), channelId);
     if (!c) return new Response("No character found for that user in this channel.", { status: 404 });
     const trophies = await listTrophies(channelId, username.toLowerCase()).catch(() => []);
-    return new Response(renderCharacterPage(c, trophies), {
+    const adventure = await adventureSheet(channelId, username.toLowerCase()).catch(() => null);
+    return new Response(renderCharacterPage(c, trophies, adventure), {
       headers: { "Content-Type": "text/html; charset=utf-8" },
     });
   }

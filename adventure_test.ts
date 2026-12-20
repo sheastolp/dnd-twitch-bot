@@ -238,3 +238,84 @@ Deno.test("found gear is picked up and worn automatically", async () => {
   const order = A.inventoryOrder(await db.getPack(CH, "zed"));
   assertEquals(order.slice(0, 3).map((c) => c.item.id), ["dwarf_hammer", "mithral_shirt", "candle_stub"]);
 });
+
+Deno.test("worn gear counts everywhere, but is never saved onto the sheet", async () => {
+  const CH = "7004";
+  await sqlite.execute("INSERT INTO broadcasters (broadcaster_id, login, display_name, connected, is_live) VALUES (?,?,?,1,1)", [CH, "chan4", "Chan4"]);
+  const base = { ...hero({ STR: 10, DEX: 16, CON: 12 }), username: "ivy", hpMax: 9, hpCurrent: 9, xp: 0 };
+  await saveCharacter(base as any, CH);
+  await A.takeItem(CH, "ivy", I.itemById("chain_shirt")!); // +2 CON → +4 CON score
+  await A.takeItem(CH, "ivy", I.itemById("elven_bow")!); // +1 ATK +1 DEX → a rogue attacks with DEX: +4 DEX
+  const c = (await getCharacter("ivy", CH))!;
+  assertEquals([c.scores.CON, c.scores.DEX, c.scores.STR], [16, 20, 10]);
+  assertEquals(c.gearBoost, { DEX: 4, CON: 4 });
+  assertEquals(c.adventureGear!.length, 2);
+  // Saving (as every XP award does) keeps the sheet's own scores.
+  await saveCharacter(c, CH);
+  const raw = (await sqlite.execute("SELECT dex, con FROM characters WHERE broadcaster_id = ? AND username = 'ivy'", [CH])).rows[0] as any;
+  assertEquals([Number(raw.dex), Number(raw.con)], [16, 12]);
+  // Level-up HP uses the sheet's CON, not the gear's.
+  const { adjustLevel } = await import("./characters.ts");
+  const up = await adjustLevel("ivy", 1, CH);
+  assert(!("error" in up));
+  const plain = { ...base, username: "plain" };
+  await saveCharacter(plain as any, CH);
+  const upPlain = await adjustLevel("plain", 1, CH);
+  assertEquals((up as any).c.hpMax, (upPlain as any).c.hpMax);
+  // Adventure checks add gear once, not twice.
+  const kit = A.equippedOf(await db.getPack(CH, "ivy"));
+  const { withoutGear } = await import("./gear_boost.ts");
+  assertEquals(A.checkBonus(withoutGear(c), "CON", kit), 1 + 2 + 2);
+  // Taking the gear off takes the bonus away.
+  for (const x of await db.getPack(CH, "ivy")) await db.removeFromPack(CH, "ivy", x.key);
+  assertEquals((await getCharacter("ivy", CH))!.scores.CON, 12);
+});
+
+Deno.test("peddler gear still caps the sheet's own scores while adventure gear is worn", async () => {
+  const CH = "7005";
+  await saveCharacter({ ...hero({ STR: 19 }), username: "max" } as any, CH);
+  await A.takeItem(CH, "max", I.itemById("ogre_belt")!); // +4 STR on top
+  const c = (await getCharacter("max", CH))!;
+  assertEquals(c.scores.STR, 23);
+  const { applyGear } = await import("./gear.ts");
+  applyGear(c, { name: "Belt", desc: "belt", price: "1 gp", effect: { scores: { STR: 1 } } });
+  assertEquals(c.scores.STR, 24); // base 19 → 20, plus the belt's 4
+  await saveCharacter(c, CH);
+  const raw = (await sqlite.execute("SELECT str FROM characters WHERE broadcaster_id = ? AND username = 'max'", [CH])).rows[0] as any;
+  assertEquals(Number(raw.str), 20);
+});
+
+Deno.test("the sheet and the hall show adventures", async () => {
+  const CH = "7001"; // mira finished "The Drowned Bell" above
+  const sheet = await A.adventureSheet(CH, "mira");
+  assertEquals(sheet.record?.quests, 1);
+  assertEquals(sheet.record?.won, 1);
+  assertEquals(sheet.current, null);
+  assertMatch(A.adventureCharNote(sheet), /📜 1 quest \(1 won\)/);
+  const { renderCharacterPage } = await import("./pages.ts");
+  const html = renderCharacterPage((await getCharacter("mira", CH))!, [], sheet);
+  assertMatch(html, /<h2>Adventures<\/h2>/);
+  const { getRecentBattles } = await import("./battle_log.ts");
+  const recent = await getRecentBattles(CH, 5, 60 * 60_000);
+  assert(recent.some((b) => b.kind === "adventure" && b.outcome === "win" && /Drowned Bell/.test(b.note ?? "")));
+
+  // An adventure under way shows as "adventuring", ahead of an autohunt.
+  const { channelClocks, doingFor } = await import("./hall_time.ts");
+  const now = Date.now();
+  await db.createAdventure({
+    broadcaster_id: CH, username: "mira", display_name: "Mira", started_at: now, next_at: now + 60_000, chapter: 1,
+    plan: JSON.stringify({ quest: 3, scenes: [0, 1, 2, 3], finale: 0 }), pick: 0, grit: 3, max_grit: 3, successes: 1,
+    total_xp: 0, total_copper: 0, levels_gained: 0, log: "", finished_at: 0, outcome: "",
+  });
+  const d = doingFor((await channelClocks(CH, now))("mira", 1), now);
+  assertEquals(d.kind, "adventuring");
+  assertMatch(d.text, /"Whispers in the Orchard".*chapter 2 of 5/);
+  assertMatch(A.adventureCharNote(await A.adventureSheet(CH, "mira")), /on chapter 2\/5 of "Whispers in the Orchard"/);
+});
+
+Deno.test("selling or dropping by name prefers the copy you aren't wearing", () => {
+  const c = (key: number, id: string, equipped: boolean) => ({ key, item: I.itemById(id)!, equipped });
+  const order = [c(1, "dwarf_hammer", true), c(2, "dwarf_hammer", false)];
+  assertEquals(A.pickCarried(order, "warhammer")!.key, 2);
+  assertEquals(A.pickCarried(order, "1")!.key, 1);
+});

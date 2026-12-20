@@ -30,6 +30,7 @@
 
 import { sqlite } from "./sqlite.ts";
 import { homeOf, huntingGroundFor, placeNameFor } from "./orrery.ts";
+import { CHAPTERS, QUESTS } from "./adventure_data.ts";
 
 const TZ = Deno.env.get("HALL_TIMEZONE") || "America/New_York";
 const ABOUT_MS = Math.max(1, Number(Deno.env.get("HALL_TIME_ABOUT_MIN") ?? "30")) * 60_000;
@@ -98,7 +99,7 @@ export function hallClock(now = Date.now(), tz = TZ): HallClock {
   };
 }
 
-export type DoingKind = "fighting" | "hunting" | "short rest" | "in the hall" | "long rest" | "away";
+export type DoingKind = "fighting" | "adventuring" | "hunting" | "short rest" | "in the hall" | "long rest" | "away";
 
 export interface Doing {
   kind: DoingKind;
@@ -118,6 +119,8 @@ export interface HeroClocks {
   level: number;
   /** An !autohunt trip under way. */
   trip?: { startedAt: number; endsAt: number; bouts: number; wins: number; losses: number } | null;
+  /** An !adventure under way (adventure.ts). */
+  quest?: { title: string; place: string; chapter: number; chapters: number; startedAt: number; nextAt: number } | null;
   /** A classic fight under way. */
   fight?: { kind: "duel" | "monster" | "partyhunt" | "partyduel"; foe: string; party?: string; updatedAt: number } | null;
   /** The last hunt they started (the hunting cooldown's stamp). */
@@ -144,6 +147,16 @@ export function doingFor(h: HeroClocks, now = Date.now(), clock: HallClock = hal
     const place = homeOf(fight.foe) ?? huntingGroundFor(h.level, h.username);
     const who = fight.kind === "partyhunt" && fight.party ? ` with ${fight.party}` : "";
     return { kind: "fighting", text: `Fighting ${withArticle(fight.foe)}${who}${place ? ` ${placePhrase(place)}` : ""}.`, place, since: null, until: null };
+  }
+  if (h.quest) {
+    const q = h.quest;
+    return {
+      kind: "adventuring",
+      text: `On an adventure, "${q.title}", in ${q.place.replace(/^The\b/, "the")}: chapter ${Math.min(q.chapter + 1, q.chapters)} of ${q.chapters}.`,
+      place: q.place,
+      since: iso(q.startedAt),
+      until: null,
+    };
   }
   if (h.trip && h.trip.endsAt > now) {
     const place = huntingGroundFor(h.level, h.username);
@@ -185,6 +198,7 @@ const list = (raw: unknown): string[] => {
  * tables (a feature never used) just mean nothing to report. */
 export async function channelClocks(broadcasterId: string, now = Date.now()) {
   const trips = new Map<string, NonNullable<HeroClocks["trip"]>>();
+  const quests = new Map<string, NonNullable<HeroClocks["quest"]>>();
   const fights = new Map<string, NonNullable<HeroClocks["fight"]>>();
   const hunts = new Map<string, number>();
   const seen = new Map<string, number>();
@@ -192,6 +206,14 @@ export async function channelClocks(broadcasterId: string, now = Date.now()) {
 
   for (const r of await rows("SELECT username, started_at, ends_at, bouts, wins, losses FROM autohunt_sessions WHERE broadcaster_id = ?")) {
     trips.set(String(r.username).toLowerCase(), { startedAt: Number(r.started_at), endsAt: Number(r.ends_at), bouts: Number(r.bouts), wins: Number(r.wins), losses: Number(r.losses) });
+  }
+  for (const r of await rows("SELECT username, started_at, next_at, chapter, plan FROM adventure_sessions WHERE broadcaster_id = ? AND finished_at = 0")) {
+    const quest = await safe(async () => QUESTS[Number(JSON.parse(String(r.plan)).quest) % QUESTS.length], null);
+    if (quest) {
+      quests.set(String(r.username).toLowerCase(), {
+        title: quest.title, place: quest.place, chapter: Number(r.chapter), chapters: CHAPTERS, startedAt: Number(r.started_at), nextAt: Number(r.next_at),
+      });
+    }
   }
   for (const r of await rows("SELECT challenger, defender, updated_at FROM duels WHERE broadcaster_id = ? AND active = 1")) {
     const at = Number(r.updated_at);
@@ -221,12 +243,12 @@ export async function channelClocks(broadcasterId: string, now = Date.now()) {
 
   return (username: string, level: number): HeroClocks => {
     const u = username.toLowerCase();
-    return { username: u, level, trip: trips.get(u) ?? null, fight: fights.get(u) ?? null, lastHuntAt: hunts.get(u) ?? null, cooldownMs, lastSeenAt: seen.get(u) ?? null };
+    return { username: u, level, quest: quests.get(u) ?? null, trip: trips.get(u) ?? null, fight: fights.get(u) ?? null, lastHuntAt: hunts.get(u) ?? null, cooldownMs, lastSeenAt: seen.get(u) ?? null };
   };
 }
 
 /** Which of two states to show for a viewer in two channels: the busier one. */
-const RANK: Record<DoingKind, number> = { fighting: 5, hunting: 4, "short rest": 3, "in the hall": 2, "long rest": 1, away: 0 };
+const RANK: Record<DoingKind, number> = { fighting: 6, adventuring: 5, hunting: 4, "short rest": 3, "in the hall": 2, "long rest": 1, away: 0 };
 export function busier(a: Doing, b: Doing): Doing {
   if (RANK[a.kind] !== RANK[b.kind]) return RANK[a.kind] > RANK[b.kind] ? a : b;
   return (Date.parse(a.since ?? "") || 0) >= (Date.parse(b.since ?? "") || 0) ? a : b;

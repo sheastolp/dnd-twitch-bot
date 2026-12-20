@@ -15,6 +15,34 @@ import type { Ability } from "./types.ts";
 import type { CheckAbility } from "./adventure_data.ts";
 import { COPPER_PER_GOLD } from "./coins.ts";
 
+/** Outside adventures a +1 becomes +2 to the ability score (the same +1 to
+ * rolls), capped here. */
+export const BOOSTED_SCORE_CAP = 24;
+const ABILITIES: Ability[] = ["STR", "DEX", "CON", "INT", "WIS", "CHA"];
+
+/** The score bonus worn gear gives a character everywhere (gear_boost.ts):
+ * +2 per point to its ability, an attack (ATK) bonus to the stat the hero
+ * attacks with, an all-checks bonus to every ability; never past
+ * BOOSTED_SCORE_CAP. Hearts only count on adventures. */
+export function scoreBoost(equipped: Item[], base: Record<Ability, number>, attackWith: Ability): Partial<Record<Ability, number>> {
+  const want: Partial<Record<Ability, number>> = {};
+  const add = (a: Ability, n: number) => (want[a] = (want[a] ?? 0) + 2 * n);
+  for (const i of equipped) {
+    for (const [k, n] of Object.entries(i.bonus)) {
+      if (!n) continue;
+      if (k === "ALL") ABILITIES.forEach((a) => add(a, n));
+      else if (k === "ATK") add(attackWith, n);
+      else add(k as Ability, n);
+    }
+  }
+  const out: Partial<Record<Ability, number>> = {};
+  for (const a of ABILITIES) {
+    const n = Math.max(0, Math.min(want[a] ?? 0, BOOSTED_SCORE_CAP - Number(base[a] ?? 10)));
+    if (n) out[a] = n;
+  }
+  return out;
+}
+
 export type Slot = "weapon" | "armor" | "trinket";
 export type Rarity = "common" | "uncommon" | "rare" | "legendary";
 /** A bonus to one kind of check, or to every check ("ALL"). */

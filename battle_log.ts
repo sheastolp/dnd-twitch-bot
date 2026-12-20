@@ -11,7 +11,7 @@
 
 import { sqlite } from "./sqlite.ts";
 
-export type BattleKind = "hunt" | "partyhunt" | "autohunt" | "raid" | "duel" | "partyduel" | "rob";
+export type BattleKind = "hunt" | "partyhunt" | "autohunt" | "raid" | "duel" | "partyduel" | "rob" | "adventure";
 export type BattleOutcome = "win" | "loss" | "retreat";
 
 export type BattleEntry = {

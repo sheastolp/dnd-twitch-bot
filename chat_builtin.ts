@@ -1,6 +1,7 @@
 // GuildScribe — the built-in chat commands handled directly rather than by a
 // feature module. Split out of main.ts to keep files a manageable size.
 
+import { adventureCharNote, adventureSheet } from "./adventure.ts";
 import { getCustomCommand, getCharacter, saveCharacter, adjustHp, backupCharacter, loadBackup, resetCharacter, transferCharacter, getConnections, getRecentLogs, checkGoodnightCooldown, saveCreationSession, isCommandGroupEnabled, listCustomTriggers } from "./db.ts";
 import { recordDiceRollEvent, getDiceLeaderboard, getDiceStatsForUser, isChronicleEnabled } from "./social_db.ts";
 import { maybeChronicleQuote } from "./chronicle.ts";
@@ -497,7 +498,7 @@ export async function handleBuiltinChatCommand(ctx: {
     if (c) {
       const label = targetUser === chatter ? "" : `@${targetUser} `;
       await sendChatMessage(
-        `@${display} ${label}${c.wow ? `${c.wow.faction === "Horde" ? "🐺" : "🦁"} ${c.wow.faction} ` : ""}${heroTitle(c)}${c.wow ? ` (5e ${c.cls})` : ""} — ${formatStatLine(c)}${c.items?.length ? ` | 🎒 ${c.items.length} gear (!gear)` : ""} — ${baseUrl}/?user=${targetUser}&channel=${broadcasterId}`,
+        `@${display} ${label}${c.wow ? `${c.wow.faction === "Horde" ? "🐺" : "🦁"} ${c.wow.faction} ` : ""}${heroTitle(c)}${c.wow ? ` (5e ${c.cls})` : ""} — ${formatStatLine(c)}${c.items?.length ? ` | 🎒 ${c.items.length} gear (!gear)` : ""}${adventureCharNote(await adventureSheet(broadcasterId, targetUser))} — ${baseUrl}/?user=${targetUser}&channel=${broadcasterId}`,
         broadcasterId,
       );
     } else {

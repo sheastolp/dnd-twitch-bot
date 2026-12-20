@@ -54,6 +54,9 @@ import { fightSummary, hpLeft } from "./whisper.ts";
 import { duelNarration } from "./narration.ts";
 import { withArticle } from "./combat_shared.ts";
 import { applyGear, effectText, ownsGear } from "./gear.ts";
+import { adventureSheet, buyAdventureItem, dropItem as dropAdventureItem, inventoryOrder, sellAdventureItem } from "./adventure.ts";
+import { bonusText, findItem, type Item as AdventureItem, PRICE as ADVENTURE_PRICE, shopStock } from "./adventure_items.ts";
+import { getPack } from "./adventure_db.ts";
 import { formatCoins } from "./coins.ts";
 import { adjustBalance, canEarnGold, getBalance, isPointsEnabled, trySpend } from "./points_db.ts";
 import { heroTitle, heroAc, pick } from "./utils.ts";
@@ -283,6 +286,8 @@ export async function handleHoardCommand(
     case "merchant": {
       const { offers: stall, turnsOverInMs } = await getStallState(broadcasterId);
       const offers = stall.map(resolveOffer);
+      // The adventure shop's wares (adventure_items.ts) follow the stall's, numbered on from it.
+      const adv = shopStock(broadcasterId);
       if (arg) {
         const i = findOffer(offers, arg);
         if (i >= 0) {
@@ -291,12 +296,24 @@ export async function handleHoardCommand(
           await say(`🛒 ${o.name} — ${effect} — ${formatCoins(o.price)}. 📖 ${lore(o)} !buy ${i + 1} to take it.`);
           return true;
         }
+        const n = /^#?\d+$/.test(arg) ? Number(arg.replace("#", "")) - 1 - stall.length : -1;
+        const a = n >= 0 ? adv.items[n] : findItem(adv.items, arg, (x) => x.name);
+        if (a) {
+          const num = stall.length + adv.items.indexOf(a) + 1;
+          await say(`🛒 ${a.name} — ${bonusText(a)}, ${a.slot} — ${formatCoins(ADVENTURE_PRICE[a.rarity])}. Adventure gear: worn automatically when it's your best ${a.slot}, and while worn it counts on adventures and in every fight and check. !buy ${num} to take it.`);
+          return true;
+        }
         await say(`nothing on the stall matches "${arg}". !shop to see today's wares.`);
         return true;
       }
       const list = offers.map((o, i) => (o ? offerLine(o, i) : `#${i + 1} — sold${stall[i].soldTo ? ` to ${stall[i].soldTo}` : " out"}`)).join(" | ");
+      const advList = adv.items.map((a, k) => `#${stall.length + k + 1} ${a.name} (${bonusText(a)}) ${formatCoins(ADVENTURE_PRICE[a.rarity])}`).join(" | ");
       const left = offers.filter(Boolean).length;
-      await say(`🛒 Today's wares: ${list}. ${left ? "!buy <#>, several (!buy 1 3) or !buy all; !shop <#> for details. " : ""}Each ware sells once — the stall turns over in ${waitText(turnsOverInMs)}.${goldOn ? "" : " (Gold is off in this channel, so the stall can't sell.)"}`);
+      await sendChatMessages(
+        `@${display} 🛒 Today's wares: ${list}. ⚔️ Adventure gear (restocks in ${waitText(adv.restockInMs)}): ${advList}. !buy <#>, several (!buy 1 3)${left ? " or !buy all (the stall's wares)" : ""}; !shop <#> for details. Each stall ware sells once — the stall turns over in ${waitText(turnsOverInMs)}.${goldOn ? "" : " (Gold is off in this channel, so nothing can be bought.)"}`,
+        broadcasterId,
+        { summary: `@${display} 🛒 ${left} stall ware${left === 1 ? "" : "s"} and ${adv.items.length} pieces of adventure gear for sale — !buy <#>, !shop <#> for details.` },
+      );
       return true;
     }
 
@@ -304,6 +321,8 @@ export async function handleHoardCommand(
       const { offers: stall, turnsOverInMs } = await getStallState(broadcasterId);
       const offers = stall.map(resolveOffer);
       const restock = `The stall turns over in ${waitText(turnsOverInMs)}.`;
+      const adv = shopStock(broadcasterId).items;
+      let advPicks: AdventureItem[] = [];
       if (!arg) {
         const list = offers.map((o, i) => (o ? offerLine(o, i) : "")).filter(Boolean).join(" | ");
         await say(list ? `buy which? ${list} — !buy <#>, several (!buy 1 3) or !buy all.` : `the stall is sold out. ${restock}`);
@@ -319,10 +338,17 @@ export async function handleHoardCommand(
         if (!picks.length) return say(`the stall is sold out. ${restock}`).then(() => true);
       } else if (nums.every((t) => /^\d+$/.test(t))) {
         picks = [...new Set(nums.map((t) => Number(t) - 1))];
-        const bad = picks.filter((i) => i < 0 || i >= stall.length);
-        if (bad.length) return say(`the stall only has slots 1–${stall.length}. !shop to see them.`).then(() => true);
+        const bad = picks.filter((i) => i < 0 || i >= stall.length + adv.length);
+        if (bad.length) return say(`the shop only has 1–${stall.length + adv.length}. !shop to see them.`).then(() => true);
+        advPicks = picks.filter((i) => i >= stall.length).map((i) => adv[i - stall.length]);
+        picks = picks.filter((i) => i < stall.length);
       } else {
         const i = findOffer(offers, arg);
+        const a = i < 0 ? findItem(adv, arg, (x) => x.name) : undefined;
+        if (a) {
+          await buyAdventureItem(a.name, chatter, display, broadcasterId);
+          return true;
+        }
         if (i < 0) {
           const sold = stall.findIndex((o) => o.soldTo && resolveOffer({ ...o, soldTo: undefined })?.name.toLowerCase().includes(arg.toLowerCase()));
           await say(sold >= 0 ? `the ${resolveOffer({ ...stall[sold], soldTo: undefined })!.name} already sold to ${stall[sold].soldTo}. ${restock}` : `no ware on the stall matches "${arg}". !shop to see what's on offer.`);
@@ -330,6 +356,10 @@ export async function handleHoardCommand(
         }
         picks = [i];
       }
+
+      // Adventure gear goes into the shared pack (adventure.ts), one reply each.
+      for (const a of advPicks) await buyAdventureItem(a.name, chatter, display, broadcasterId);
+      if (!picks.length) return true;
 
       const bought: Array<{ o: ResolvedOffer; detail: string }> = [];
       const skipped: string[] = [];
@@ -391,14 +421,25 @@ export async function handleHoardCommand(
       const potions = POTIONS.filter((x) => p.potions[x.key]).map((x) => `${x.name}${p.potions[x.key] > 1 ? ` x${p.potions[x.key]}` : ""}`);
       const gear = (c.items ?? []).length;
       const old = potions.length ? ` Old potions (they no longer heal — !sell or !drop them): ${potions.join(", ")}.` : "";
-      await say(`🎒 Gear: ${plural(gear, "item")} on your sheet, always in effect (!gear to list it).${old} ${await nextStep(broadcasterId, chatter, c, p)}`);
+      const a = await adventureSheet(broadcasterId, chatter);
+      const strip = (t: string) => t.replace(/^\S+ /, "");
+      const advGear = a.worn.length || a.pack.length
+        ? ` ⚔️ Adventure gear, worn automatically: ${a.worn.map(strip).join(", ") || "nothing"}${a.pack.length ? `; in the pack: ${a.pack.map(strip).join(", ")}` : ""} (!sell / !drop by name, !adventure inv to number them).`
+        : "";
+      await sendChatMessages(`@${display} 🎒 Gear: ${plural(gear, "item")} on your sheet, always in effect (!gear to list it).${advGear}${old} ${await nextStep(broadcasterId, chatter, c, p)}`, broadcasterId);
       return true;
     }
 
     case "sell":
     case "drop": {
-      if (!c) return say(noHero).then(() => true);
       const potion = findPackPotion(p, arg);
+      const advHit = !potion && arg ? findItem(inventoryOrder(await getPack(broadcasterId, chatter)), arg, (x) => x.item.name) : undefined;
+      if (advHit) {
+        if (word === "sell") await sellAdventureItem(advHit.item.name, chatter, display, broadcasterId);
+        else await dropAdventureItem(advHit.item.name, chatter, display, broadcasterId);
+        return true;
+      }
+      if (!c) return say(noHero).then(() => true);
       if (!potion) {
         const gearHit = arg && (c.items ?? []).some((line) => line.toLowerCase().includes(arg.toLowerCase()));
         const have = POTIONS.filter((x) => p.potions[x.key]).map((x) => x.name).join(", ") || "no potions";

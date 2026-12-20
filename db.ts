@@ -4,6 +4,9 @@ import { sqlite } from "./sqlite.ts";
 import type { Character } from "./types.ts";
 import { COMMAND_GROUPS } from "./commandgroups.ts";
 import { activeWildForm } from "./wildshape_form.ts";
+import { baseScores } from "./gear_boost.ts";
+import { itemById, itemText, scoreBoost } from "./adventure_items.ts";
+import { attackAbility } from "./utils.ts";
 
 // db.ts is split by area to keep files a manageable size; these modules are re-exported so importers keep using "./db.ts".
 export * from "./db_schema.ts";
@@ -72,6 +75,20 @@ export async function getCharacter(username: string, broadcasterId: string) {
     [Date.now(), broadcasterId, username],
   );
   const c = rowToCharacter(res.rows[0]);
+  // Worn adventure gear counts in every fight and check (gear_boost.ts).
+  try {
+    const worn = await sqlite.execute(
+      "SELECT item_id FROM adventure_items WHERE broadcaster_id = ? AND username = ? AND equipped = 1",
+      [broadcasterId, username.toLowerCase()],
+    );
+    const items = (worn.rows as any[]).map((r) => itemById(String(r.item_id))).filter((i) => !!i) as NonNullable<ReturnType<typeof itemById>>[];
+    if (items.length) {
+      const boost = scoreBoost(items, c.scores, attackAbility(c));
+      for (const [a, n] of Object.entries(boost)) c.scores[a as keyof typeof c.scores] += n!;
+      c.gearBoost = boost;
+      c.adventureGear = items.map(itemText);
+    }
+  } catch { /* no adventure gear table yet */ }
   // A druid in a !wildshape form fights in it (combat_abilities.ts).
   if (String(c.cls).toLowerCase() === "druid") {
     const form = await activeWildForm(broadcasterId, username);
@@ -108,12 +125,12 @@ export async function saveCharacter(c: Character, broadcasterId: string) {
       c.cls,
       c.level,
       c.xp ?? 0,
-      c.scores.STR,
-      c.scores.DEX,
-      c.scores.CON,
-      c.scores.INT,
-      c.scores.WIS,
-      c.scores.CHA,
+      baseScores(c).STR,
+      baseScores(c).DEX,
+      baseScores(c).CON,
+      baseScores(c).INT,
+      baseScores(c).WIS,
+      baseScores(c).CHA,
       c.speed,
       c.hpMax,
       c.hpCurrent,
@@ -151,12 +168,12 @@ export async function backupCharacter(username: string, broadcasterId: string) {
       c.cls,
       c.level,
       c.xp ?? 0,
-      c.scores.STR,
-      c.scores.DEX,
-      c.scores.CON,
-      c.scores.INT,
-      c.scores.WIS,
-      c.scores.CHA,
+      baseScores(c).STR,
+      baseScores(c).DEX,
+      baseScores(c).CON,
+      baseScores(c).INT,
+      baseScores(c).WIS,
+      baseScores(c).CHA,
       c.speed,
       c.hpMax,
       c.hpCurrent,

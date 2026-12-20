@@ -38,6 +38,11 @@ export type Character = {
   /** A World of Warcraft character (wow_chars.ts): its faction and WoW class.
    * `cls` stays the 5e class that does the fighting; `race` is the WoW race. */
   wow?: WowIdentity | null;
+  /** What worn adventure gear added to `scores` (set by getCharacter, never
+   * saved — see gear_boost.ts). */
+  gearBoost?: Partial<Record<Ability, number>>;
+  /** The worn adventure gear, e.g. "Chain Shirt (+2 CON)" (set by getCharacter). */
+  adventureGear?: string[];
 };
 
 export type WowIdentity = {

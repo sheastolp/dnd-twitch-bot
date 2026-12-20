@@ -57,6 +57,59 @@ export async function ensureAdventureTables() {
     )`,
   );
   await sqlite.execute("CREATE INDEX IF NOT EXISTS adventure_items_owner ON adventure_items (broadcaster_id, username)");
+  // Each hero's lifetime adventure record (for !char and the character page).
+  await sqlite.execute(
+    `CREATE TABLE IF NOT EXISTS adventure_records (
+      broadcaster_id TEXT NOT NULL, username TEXT NOT NULL,
+      quests INTEGER NOT NULL DEFAULT 0, won INTEGER NOT NULL DEFAULT 0, fled INTEGER NOT NULL DEFAULT 0,
+      fallen INTEGER NOT NULL DEFAULT 0, stopped INTEGER NOT NULL DEFAULT 0,
+      checks_passed INTEGER NOT NULL DEFAULT 0, checks INTEGER NOT NULL DEFAULT 0,
+      total_xp INTEGER NOT NULL DEFAULT 0, total_copper INTEGER NOT NULL DEFAULT 0,
+      last_title TEXT NOT NULL DEFAULT '', last_outcome TEXT NOT NULL DEFAULT '', last_at INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (broadcaster_id, username)
+    )`,
+  );
+}
+
+export interface AdventureRecord {
+  quests: number;
+  won: number;
+  fled: number;
+  fallen: number;
+  stopped: number;
+  checks_passed: number;
+  checks: number;
+  total_xp: number;
+  total_copper: number;
+  last_title: string;
+  last_outcome: string;
+  last_at: number;
+}
+
+/** Adds one finished adventure to the hero's record. */
+export async function recordAdventureResult(broadcasterId: string, username: string, s: AdventureSession, outcome: string, title: string, at: number) {
+  const col = ["won", "fled", "fallen", "stopped"].includes(outcome) ? outcome : "stopped";
+  await sqlite.execute(
+    `INSERT INTO adventure_records (broadcaster_id, username, quests, ${col}, checks_passed, checks, total_xp, total_copper, last_title, last_outcome, last_at)
+     VALUES (?,?,1,1,?,?,?,?,?,?,?)
+     ON CONFLICT(broadcaster_id, username) DO UPDATE SET quests = quests + 1, ${col} = ${col} + 1,
+       checks_passed = checks_passed + excluded.checks_passed, checks = checks + excluded.checks,
+       total_xp = total_xp + excluded.total_xp, total_copper = total_copper + excluded.total_copper,
+       last_title = excluded.last_title, last_outcome = excluded.last_outcome, last_at = excluded.last_at`,
+    [broadcasterId, username.toLowerCase(), s.successes, s.chapter, s.total_xp, s.total_copper, title, outcome, at],
+  );
+}
+
+export async function getAdventureRecord(broadcasterId: string, username: string): Promise<AdventureRecord | null> {
+  const res = await sqlite.execute("SELECT * FROM adventure_records WHERE broadcaster_id = ? AND username = ?", [broadcasterId, username.toLowerCase()]);
+  const r = res.rows[0] as any;
+  if (!r) return null;
+  const n = (k: string) => Number(r[k] ?? 0);
+  return {
+    quests: n("quests"), won: n("won"), fled: n("fled"), fallen: n("fallen"), stopped: n("stopped"),
+    checks_passed: n("checks_passed"), checks: n("checks"), total_xp: n("total_xp"), total_copper: n("total_copper"),
+    last_title: String(r.last_title ?? ""), last_outcome: String(r.last_outcome ?? ""), last_at: n("last_at"),
+  };
 }
 
 function rowToSession(r: any): AdventureSession {
@@ -224,5 +277,8 @@ export async function setEquipped(broadcasterId: string, username: string, keys:
 /** `!dndbot leave`: adventures stop with the bot; gear is kept unless it's a purge. */
 export async function purgeAdventureData(broadcasterId: string, purge = false) {
   await sqlite.execute("DELETE FROM adventure_sessions WHERE broadcaster_id = ?", [broadcasterId]);
-  if (purge) await sqlite.execute("DELETE FROM adventure_items WHERE broadcaster_id = ?", [broadcasterId]);
+  if (purge) {
+    await sqlite.execute("DELETE FROM adventure_items WHERE broadcaster_id = ?", [broadcasterId]);
+    await sqlite.execute("DELETE FROM adventure_records WHERE broadcaster_id = ?", [broadcasterId]);
+  }
 }

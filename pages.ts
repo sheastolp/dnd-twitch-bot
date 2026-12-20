@@ -1,5 +1,6 @@
 // HTML page rendering for the web UI
 
+import type { AdventureSheet } from "./adventure.ts";
 import type { Character } from "./types.ts";
 import { heldOn, statsText, type Trophy } from "./wow_trophies.ts";
 import { QUALITY_ICON } from "./wow_loot.ts";
@@ -24,11 +25,31 @@ function trophySection(c: Character, trophies: Trophy[]): string {
   return `<h2>Trophies</h2><ul class="trophies">${rows}</ul><p class="muted">Hold one with <code>!equip &lt;#&gt; [main|off]</code>, put it away with <code>!unequip</code>. A held trophy's stats are already in the scores above.</p>`;
 }
 
-export function renderCharacterPage(c: Character, trophies: Trophy[] = []) {
+/** The character page's adventure section (adventure.ts adventureSheet). */
+function adventureSection(a: AdventureSheet | null): string {
+  if (!a || (!a.worn.length && !a.pack.length && !a.record?.quests && !a.current)) return "";
+  const r = a.record;
+  const outcome: Record<string, string> = { won: "completed", fled: "fled", fallen: "out of hearts", stopped: "headed home" };
+  const lines: string[] = [];
+  if (a.current) lines.push(`<p><b>Now:</b> ${escapeHtml(a.current)}.</p>`);
+  if (r?.quests) {
+    lines.push(
+      `<p>${r.quests} quest${r.quests === 1 ? "" : "s"}: ${r.won} won · ${r.fled} fled · ${r.fallen} out of hearts · ${r.stopped} headed home. ` +
+        `${r.checks_passed}/${r.checks} checks passed, ${r.total_xp} XP earned.` +
+        (r.last_title ? ` Last: <i>${escapeHtml(r.last_title)}</i> (${escapeHtml(outcome[r.last_outcome] ?? r.last_outcome)}).` : "") + `</p>`,
+    );
+  }
+  if (a.worn.length) lines.push(`<p><b>Worn gear</b> (adds to the scores above, and to adventure checks): ${a.worn.map(escapeHtml).join(" · ")}</p>`);
+  if (a.pack.length) lines.push(`<p><b>In the pack:</b> ${a.pack.map(escapeHtml).join(" · ")}</p>`);
+  return `<h2>Adventures</h2>${lines.join("")}`;
+}
+
+export function renderCharacterPage(c: Character, trophies: Trophy[] = [], adventure: AdventureSheet | null = null) {
   const abilities = abilityNames
     .map((a) => {
       const m = modifier(c.scores[a]);
-      return `<div class="ability"><span class="ab-name">${a}</span><span class="ab-mod">${m >= 0 ? "+" : ""}${m}</span><span class="ab-score">${c.scores[a]}</span></div>`;
+      const gear = c.gearBoost?.[a] ? ` title="${c.scores[a] - c.gearBoost[a]!} + ${c.gearBoost[a]} from adventure gear"` : "";
+      return `<div class="ability"${gear}><span class="ab-name">${a}${c.gearBoost?.[a] ? " ⚔️" : ""}</span><span class="ab-mod">${m >= 0 ? "+" : ""}${m}</span><span class="ab-score">${c.scores[a]}</span></div>`;
     })
     .join("");
   const name = escapeHtml(c.username);
@@ -39,6 +60,7 @@ export function renderCharacterPage(c: Character, trophies: Trophy[] = []) {
 <h2>Ability scores</h2><div class="abilities">${abilities}</div>
 <h2>Traits</h2><p>${c.traits.length ? c.traits.map(escapeHtml).join(" · ") : `<span class="muted">None recorded.</span>`}</p>
 ${c.items?.length ? `<h2>Gear</h2><p>${c.items.map(escapeHtml).join(" · ")}</p>` : ""}
+${adventureSection(adventure)}
 ${trophySection(c, trophies)}
 <p class="colophon muted">Kept by GuildScribe · <a href="/guide">Guild Codex</a></p>`,
     {

@@ -24,6 +24,7 @@
 
 import type { Ability, Character } from "./types.ts";
 import { modifier } from "./utils.ts";
+import { withBaseScores } from "./gear_boost.ts";
 import { orreryWares } from "./orrery.ts";
 
 export interface GearEffect {
@@ -120,6 +121,11 @@ export function gearHpBonus(c: Pick<Character, "items">): number {
  * differ from the catalog when a score was already at the cap — and a
  * short "DEX 14→15" summary of what changed. Caller saves the character. */
 export function applyGear(c: Character, item: MerchantItem): { applied: GearEffect; changes: string } {
+  // On the sheet's own scores: worn adventure gear (gear_boost.ts) is not part of the 20 cap or the HP sum.
+  return withBaseScores(c, () => applyGearToBase(c, item));
+}
+
+function applyGearToBase(c: Character, item: MerchantItem): { applied: GearEffect; changes: string } {
   const applied: GearEffect = {};
   const changes: string[] = [];
   let extraHp = 0;

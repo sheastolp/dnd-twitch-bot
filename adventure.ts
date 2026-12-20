@@ -26,14 +26,16 @@
 // offline channels, so an adventure pauses while the stream is down.
 
 import { getCharacter } from "./db.ts";
-import { adjustBalance, getBalance, isPointsEnabled, trySpend } from "./points_db.ts";
+import { withoutGear } from "./gear_boost.ts";
+import { adjustBalance, canEarnGold, getBalance, isPointsEnabled, trySpend } from "./points_db.ts";
+import { recordBattle } from "./battle_log.ts";
 import { awardMonsterXp } from "./characters.ts";
 import { awardMonsterLoot } from "./loot.ts";
 import { formatCoins } from "./coins.ts";
 import { sendChatMessages } from "./twitch.ts";
 import { attackAbility, modifier } from "./utils.ts";
 import type { Ability, Character } from "./types.ts";
-import { type Approach, type CheckAbility, FINALES, type Quest, QUESTS, type Scene, SCENES } from "./adventure_data.ts";
+import { type Approach, CHAPTERS, type CheckAbility, FINALES, type Quest, QUESTS, type Scene, SCENES } from "./adventure_data.ts";
 import {
   bestKit,
   bonusText,
@@ -56,6 +58,9 @@ import {
 import {
   addAdventureProgress,
   addToPack,
+  type AdventureRecord,
+  getAdventureRecord,
+  recordAdventureResult,
   getPack,
   removeFromPack,
   setEquipped,
@@ -74,8 +79,7 @@ const envMinutes = (name: string, fallback: number) => {
   return Number.isFinite(n) && n > 0 ? n : fallback;
 };
 
-/** Chapters in a quest, the last being the finale. */
-export const CHAPTERS = 5;
+export { CHAPTERS };
 export const CHAPTER_MS = envMinutes("ADVENTURE_CHAPTER_MINUTES", 3) * MIN;
 /** Wait after an adventure ends before the same hero can start another. */
 export const COOLDOWN_MS = envMinutes("ADVENTURE_COOLDOWN_MINUTES", 10) * MIN;
@@ -170,6 +174,14 @@ export function rewardCr(level: number, big: boolean): string {
 
 export const hearts = (grit: number, max = START_GRIT) => "❤️".repeat(Math.max(0, grit)) + "🖤".repeat(Math.max(0, max - grit));
 const signed = (n: number) => (n >= 0 ? `+${n}` : `${n}`);
+const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
+
+/** The hero for an adventure check: its own scores, since adventure gear is
+ * added by the check itself (kitBonus) rather than by getCharacter's boost. */
+async function loadHero(username: string, broadcasterId: string): Promise<Character | null> {
+  const c = await getCharacter(username, broadcasterId);
+  return c ? withoutGear(c) : null;
+}
 
 // ── Gear: auto-equip and auto-pickup ──
 
@@ -199,6 +211,12 @@ export async function takeItem(broadcasterId: string, username: string, item: It
   const worn = await autoEquip(broadcasterId, username);
   const on = worn.includes(item) ? " equipped!" : " packed.";
   return `${found}${on}${overflow ? ` Dropped ${overflow.item.name}.` : ""}`;
+}
+
+/** A carried item by inventory number, or by name — preferring one that isn't worn. */
+export function pickCarried(order: Carried[], query: string): Carried | undefined {
+  if (/^\s*\d+\s*$/.test(query)) return findItem(order, query, (x) => x.item.name);
+  return findItem(order.filter((x) => !x.equipped), query, (x) => x.item.name) ?? findItem(order, query, (x) => x.item.name);
 }
 
 /** The pack in the order !adventure inv numbers it: worn (weapon, armor, trinket), then the rest, oldest first. */
@@ -269,7 +287,7 @@ export async function settleAdventure(
   // Catch-up: an offline stream pauses the cron, so several chapters can be due.
   while (s.finished_at === 0 && s.chapter < CHAPTERS && s.next_at <= now && !opts.forceEnd) {
     if (!(await claimAdventureChapter(bid, username, s.next_at, s.next_at + CHAPTER_MS))) break;
-    hero = await getCharacter(username, bid);
+    hero = await loadHero(username, bid);
     if (!hero) {
       ended = "stopped";
       lines.push(`${name}'s hero is no longer on the roster, so the adventure is over.`);
@@ -306,7 +324,18 @@ export async function settleAdventure(
   if (opts.forceEnd && s.finished_at === 0) ended = "stopped";
   if (!lines.length && !ended) return null;
 
-  if (ended) await finishAdventure(bid, username, ended, now);
+  if (ended) {
+    await finishAdventure(bid, username, ended, now);
+    await recordAdventureResult(bid, username, s, ended, quest.title, now);
+    // The battle tracker's "Recent battles" (overlay) and the Orrery's deeds.
+    await recordBattle(bid, {
+      kind: "adventure",
+      side: name,
+      foe: quest.foe,
+      outcome: ended === "won" ? "win" : ended === "fallen" ? "loss" : "retreat",
+      note: `${quest.title} · ${s.successes}/${s.chapter} checks`,
+    });
+  }
   const totals = `${s.successes}/${s.chapter} checks passed, ${rewardsText(s.total_xp, s.total_copper)}`;
   const level = leveledTo ? ` 🎉 Leveled up to ${leveledTo}!` : "";
   let tail: string;
@@ -316,7 +345,7 @@ export async function settleAdventure(
   else if (ended === "fallen") tail = `💀 Out of hearts, ${name} limps home. "${quest.title}" ends at chapter ${s.chapter}/${CHAPTERS}: ${totals}.${level}`;
   else if (ended === "stopped") tail = `🏠 ${name} heads home from "${quest.title}" after ${s.chapter}/${CHAPTERS} chapters: ${totals}.`;
   else {
-    hero ??= await getCharacter(username, bid);
+    hero ??= await loadHero(username, bid);
     tail = `${hearts(s.grit, s.max_grit)}${level}` + (hero ? ` ${nextUpText(hero, plan, s.chapter, name, s.next_at - now)}` : "");
     briefTail = `${hearts(s.grit, s.max_grit)}${level}` + (hero ? ` ${nextUpText(hero, plan, s.chapter, name, s.next_at - now, true)}` : "");
   }
@@ -361,6 +390,7 @@ export async function handleAdventureCommand(
   if (arg === "shop" || arg === "store") return await showShop(display, broadcasterId), true;
   if (arg === "buy") return await buyItem(rest, user, display, broadcasterId), true;
   if (arg === "sell") return await sellItem(rest, user, display, broadcasterId), true;
+  if (arg === "drop") return await dropItem(rest, user, display, broadcasterId), true;
   if (["inv", "inventory", "bag", "pack", "gear", "kit"].includes(arg)) return await showInventory(user, display, broadcasterId), true;
 
   if (arg === "stop" || arg === "end" || arg === "quit") {
@@ -381,7 +411,7 @@ export async function handleAdventureCommand(
     const plan = parsePlan(running.plan);
     const quest = QUESTS[plan.quest];
     const scene = sceneAt(plan, running.chapter);
-    const c = await getCharacter(user, broadcasterId);
+    const c = await loadHero(user, broadcasterId);
     const kit = equippedOf(await getPack(broadcasterId, user));
     const a = scene.options[Number(arg) - 1];
     await setAdventurePick(broadcasterId, user, Number(arg));
@@ -409,7 +439,7 @@ export async function handleAdventureCommand(
     }
     const plan = parsePlan(running.plan);
     const quest = QUESTS[plan.quest];
-    const c = await getCharacter(user, broadcasterId);
+    const c = await loadHero(user, broadcasterId);
     const scene = sceneAt(plan, running.chapter);
     const pick = running.pick ? `you picked ${running.pick} (${fill(scene.options[running.pick - 1].label, quest, display)})` : "";
     await say(
@@ -421,12 +451,12 @@ export async function handleAdventureCommand(
   }
 
   if (arg) {
-    await say("try !adventure (start), !adventure status, !adventure 1 / 2 (pick how your hero tackles the next scene), !adventure stop, !adventure shop, !adventure buy <#>, !adventure sell <#> or !adventure inv.");
+    await say("try !adventure (start), !adventure status, !adventure 1 / 2 (pick how your hero tackles the next scene), !adventure stop, !adventure shop, !adventure buy <#>, !adventure sell <#>, !adventure drop <#> or !adventure inv.");
     return true;
   }
 
   // Start
-  const c = await getCharacter(user, broadcasterId);
+  const c = await loadHero(user, broadcasterId);
   if (!c) {
     await say("you need a saved character to go adventuring — try !createchar first.");
     return true;
@@ -521,8 +551,13 @@ async function sellItem(query: string, user: string, display: string, broadcaste
     await say("nobody's buying — coin is off in this channel.");
     return;
   }
+  // Selling turns gear into fresh coin, so it's closed while offline like every other way to earn.
+  if (!(await canEarnGold(broadcasterId))) {
+    await say("nobody's buying while the stream is offline — come back when it's live.");
+    return;
+  }
   const order = inventoryOrder(await getPack(broadcasterId, user));
-  const c = findItem(order, query, (x) => x.item.name);
+  const c = pickCarried(order, query);
   if (!c) {
     await say(query ? `you aren't carrying "${query}" — !adventure inv shows your gear.` : "sell what? !adventure sell <#> — see !adventure inv.");
     return;
@@ -534,11 +569,29 @@ async function sellItem(query: string, user: string, display: string, broadcaste
   await say(`sold ${c.item.name} for ${formatCoins(paid)}.${worn.length ? ` Now wearing ${worn.map((i) => i.name).join(", ")}.` : ""}`);
 }
 
+/** !adventure drop <#|name> (and !drop): leaves an item behind, no coin. */
+export async function dropItem(query: string, user: string, display: string, broadcasterId: string) {
+  const say = (text: string) => sendChatMessages(`@${display} ${text}`, broadcasterId, { ai: false });
+  const order = inventoryOrder(await getPack(broadcasterId, user));
+  const c = pickCarried(order, query);
+  if (!c) {
+    await say(query ? `you aren't carrying "${query}" — !adventure inv shows your gear.` : "drop what? !adventure drop <#> — see !adventure inv.");
+    return;
+  }
+  if (!(await removeFromPack(broadcasterId, user, c.key))) return;
+  const worn = await autoEquip(broadcasterId, user);
+  await say(`the ${c.item.name} is left behind on the road.${worn.length ? ` Now wearing ${worn.map((i) => i.name).join(", ")}.` : ""}`);
+}
+
+export { buyItem as buyAdventureItem, sellItem as sellAdventureItem };
+
 async function showInventory(user: string, display: string, broadcasterId: string) {
   await autoEquip(broadcasterId, user);
   const order = inventoryOrder(await getPack(broadcasterId, user));
+  const sheet = (await getCharacter(user, broadcasterId))?.items?.length ?? 0;
+  const sheetNote = sheet ? ` Plus ${plural(sheet, "piece")} of gear on your sheet (!gear).` : "";
   if (!order.length) {
-    await sendChatMessages(`@${display} 🎒 your pack is empty. Adventures turn up gear, or browse !adventure shop.`, broadcasterId, { ai: false });
+    await sendChatMessages(`@${display} 🎒 your pack is empty. Adventures turn up gear, or browse !adventure shop.${sheetNote}`, broadcasterId, { ai: false });
     return;
   }
   const worn = order.filter((c) => c.equipped);
@@ -549,8 +602,46 @@ async function showInventory(user: string, display: string, broadcasterId: strin
   const packed = order.slice(worn.length).map((c, i) => `${worn.length + i + 1}. ${c.item.name} (${bonusText(c.item)})`).join(" · ");
   const hearts = kitHearts(worn.map((c) => c.item));
   await sendChatMessages(
-    `@${display} 🎒 Worn: ${wornText}${hearts ? ` (+${hearts}❤️ per adventure)` : ""} | Pack ${order.length}/${PACK_SIZE}: ${packed || "nothing else"} — !adventure sell <#>.`,
+    `@${display} 🎒 Worn: ${wornText}${hearts ? ` (+${hearts}❤️ per adventure)` : ""} | Pack ${order.length}/${PACK_SIZE}: ${packed || "nothing else"} — !adventure sell <#>.${sheetNote}`,
     broadcasterId,
     { ai: false, summary: `@${display} 🎒 ${order.length}/${PACK_SIZE} items, wearing ${worn.map((c) => c.item.name).join(", ")}.` },
   );
+}
+
+// ── On the character sheet (!char, the character page) ──
+
+export interface AdventureSheet {
+  /** Worn gear, e.g. "🟢 Chain Shirt (+2 CON)". */
+  worn: string[];
+  /** Carried but not worn. */
+  pack: string[];
+  record: AdventureRecord | null;
+  /** The adventure under way: 'chapter 2/5 of "The Drowned Bell"'. */
+  current: string | null;
+}
+
+export async function adventureSheet(broadcasterId: string, username: string): Promise<AdventureSheet> {
+  const [order, record, session] = await Promise.all([
+    getPack(broadcasterId, username).then(inventoryOrder).catch(() => [] as Carried[]),
+    getAdventureRecord(broadcasterId, username).catch(() => null),
+    getAdventure(broadcasterId, username).catch(() => null),
+  ]);
+  const running = session && session.finished_at === 0 ? session : null;
+  const current = running ? `chapter ${Math.min(running.chapter + 1, CHAPTERS)}/${CHAPTERS} of "${QUESTS[parsePlan(running.plan).quest].title}"` : null;
+  return {
+    worn: order.filter((c) => c.equipped).map((c) => itemText(c.item)),
+    pack: order.filter((c) => !c.equipped).map((c) => itemText(c.item)),
+    record,
+    current,
+  };
+}
+
+/** The adventure part of !char: " | 📜 on chapter 2/5 of "…" · 3 quests (2 won) | ⚔️ Chain Shirt, Flametongue". */
+export function adventureCharNote(a: AdventureSheet): string {
+  const parts: string[] = [];
+  const r = a.record;
+  const tally = r?.quests ? `${plural(r.quests, "quest")} (${r.won} won)` : "";
+  if (a.current || tally) parts.push(`📜 ${[a.current ? `on ${a.current}` : "", tally].filter(Boolean).join(" · ")}`);
+  if (a.worn.length) parts.push(`⚔️ ${a.worn.map((w) => w.replace(/^\S+ /, "").replace(/ \(.*\)$/, "")).join(", ")}`);
+  return parts.length ? ` | ${parts.join(" | ")}` : "";
 }
