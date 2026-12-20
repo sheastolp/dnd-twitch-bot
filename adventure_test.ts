@@ -8,6 +8,7 @@ const dir = Deno.makeTempDirSync();
 Deno.env.set("DB_PATH", `${dir.replaceAll("\\", "/")}/test.sqlite`);
 Deno.env.set("ORRERY", "off");
 Deno.env.set("ORRERY_NO_TIMER", "1");
+Deno.env.set("ADVENTURE_STORY_GAP_MS", "0");
 
 const A = await import("./adventure.ts");
 const { FINALES, QUESTS, SCENES } = await import("./adventure_data.ts");
@@ -75,48 +76,35 @@ Deno.test("rewards scale with level, more for the finale", () => {
   assertEquals(A.rewardCr(20, true), "8");
 });
 
-Deno.test("every update and start message fits in one chat message", () => {
-  const name = "abcdefghijklmnopqrstuvwxy"; // 25 chars, Twitch's longest
+Deno.test("the story is told in whole sentences, each short enough for one chat message", () => {
+  const name = "Abcdefghijklmnopqrstuvwxy"; // 25 chars, Twitch's longest
   const c = hero();
-  let longest = 0;
-  let worst = "";
+  const sentences = (t: string) => t.split(/(?<=[.!?])\s+/);
+  const check = (t: string) => {
+    for (const sentence of sentences(t)) assert(sentence.length <= A.STORY_MAX, `${sentence.length} chars: ${sentence}`);
+    assert(!/\{(hero|place|foe|prize)\}/.test(t), t);
+    assert(!/[.!?] [a-z]/.test(t), `uncapitalized sentence: ${t}`);
+  };
   for (let q = 0; q < QUESTS.length; q++) {
-    for (let s = 0; s < SCENES.length + FINALES.length; s++) {
-      const plan = { quest: q, scenes: [s % SCENES.length, 0, 1, 2], finale: s % FINALES.length };
-      const index = s < SCENES.length ? 0 : A.CHAPTERS - 1;
-      const scene = A.sceneAt(plan, index);
-      for (const opt of [1, 2]) {
-        for (const roll of [20, 1]) {
-          const r = A.rollChapter(c, scene, opt, false, seq(d20(roll)));
-          const longestItem = [...I.ITEMS].sort((a, b) => b.name.length - a.name.length)[0];
-          // Only a passed check pays and finds loot.
-          const dropNote = ` 🎁 🟠 ${longestItem.name} equipped! Dropped ${longestItem.name}.`;
-          const line = A.chapterLine(r, scene, QUESTS[q], name, index + 1) + (r.success ? " +200 XP, 🪙 +2 sp 5 cp." + dropNote : "");
-          // A scene: this chapter, hearts, then the next scene's choices (every scene can follow every other).
-          // The finale: this chapter, then how the quest ended.
-          const tails = index < A.CHAPTERS - 1
-            ? SCENES.map((_, n) => {
-              // settleAdventure drops the next scene's description when the full update won't fit.
-              const full = `❤️❤️🖤 🎉 Leveled up to 12! ${A.nextUpText(c, { ...plan, scenes: [s, n, n, n] }, 1, name, 180_000)}`;
-              const brief = `❤️❤️🖤 🎉 Leveled up to 12! ${A.nextUpText(c, { ...plan, scenes: [s, n, n, n] }, 1, name, 180_000, true)}`;
-              return `📜 @${name} ${line} ${full}`.length > A.CHAT_MAX ? brief : full;
-            })
-            : [
-              r.success
-                ? `🏆 "${QUESTS[q].title}" complete! 5/5 checks passed, +1200 XP, 🪙 +12 gp 5 sp 5 cp. 🎉 Leveled up to 12! ⏳ 10m rest.`
-                : `🏳️ "${QUESTS[q].title}" ends in retreat: 4/5 checks passed, +1200 XP, 🪙 +12 gp 5 sp 5 cp. 🎉 Leveled up to 12! ⏳ 10m rest.`,
-            ];
-          const text = tails.map((t) => `📜 @${name} ${line} ${t}`).sort((a, b) => b.length - a.length)[0];
-          if (text.length > longest) [longest, worst] = [text.length, text];
+    const quest = QUESTS[q];
+    check(A.fill(quest.hook, quest, name));
+    for (const scene of [...SCENES, ...FINALES]) {
+      check(A.sceneSetupText(scene, quest, name, 1));
+      for (const option of [0, 1]) {
+        for (const roll of [1, 10, 20]) {
+          const r = { option, ability: "DEX" as const, roll, bonus: 5, total: roll + 5, dc: 12, success: roll + 5 >= 12, crit: roll === 20, fumble: roll === 1 };
+          check(A.outcomeText(r, scene, quest, name));
         }
       }
-      const head = `📜 @${name} begins "${QUESTS[q].title}": ${A.fill(QUESTS[q].hook, QUESTS[q], name)} ❤️❤️❤️`;
-      let intro = `${head} ${A.nextUpText(c, plan, 0, name, 180_000)}`;
-      if (intro.length > A.CHAT_MAX) intro = `${head} ${A.nextUpText(c, plan, 0, name, 180_000, true)}`;
-      if (intro.length > longest) [longest, worst] = [intro.length, intro];
     }
+    const plan = { quest: q, scenes: [0, 1, 2, 3], finale: 0 };
+    for (const seg of A.nextSegments(c, plan, 1, name, 180_000)) check(seg);
   }
-  assert(longest <= 500, `${longest} chars: ${worst}`);
+  // Packed into messages: never over the limit, and broken only between sentences.
+  const long = ["One. ".repeat(80).trim(), "A sentence. Another one."];
+  const msgs = A.packMessages([long, ["next"]]);
+  assert(msgs.every((m) => m.length <= A.STORY_MAX && /[.!?t]$/.test(m)), JSON.stringify(msgs));
+  assertEquals(msgs[msgs.length - 1], "next");
 });
 
 Deno.test("a quest resolves chapter by chapter and pays as it goes", async () => {
@@ -132,8 +120,9 @@ Deno.test("a quest resolves chapter by chapter and pays as it goes", async () =>
   });
   const s0 = (await db.getAdventure(CH, "mira"))!;
   const r1 = (await A.settleAdventure(s0, { now, rng: seq(d20(15)) }))!;
-  assertMatch(r1.text, /^❤️❤️❤️ · 📜 @Mira The Rope Bridge \(1\/5\): Mira .* ✔ .*\+\d+ XP/);
-  assertMatch(r1.text, /Next \(2\/5\) in ~3m: An iron door/);
+  assertMatch(r1.text, /^❤️❤️❤️ · @Mira 📜 Chapter 1\/5 — The Rope Bridge: .+ Mira crosses slow and careful\. DEX check: 🎲15 \+ \d+ = \d+, needed 12 → ✔ success! Mira tests every plank.+ Reward: \+\d+ XP/);
+  assertMatch(r1.text, /➡️ Next, in ~3m: Chapter 2\/5 — The Sealed Door: A rusted iron door/);
+  assert(r1.messages.every((m) => m.length <= A.STORY_MAX), r1.messages.join("\n"));
   assert(!r1.done);
   // Not due yet: nothing happens, and the claim can't be taken twice.
   assertEquals(await A.settleAdventure(s0, { now, rng: seq(d20(15)) }), null);
@@ -144,7 +133,7 @@ Deno.test("a quest resolves chapter by chapter and pays as it goes", async () =>
   // A long pause (stream offline): the rest catch up in one update; a nat 1 costs two hearts.
   await db.setAdventurePick(CH, "mira", 2);
   const r2 = (await A.settleAdventure(s1, { now: now + 60 * 60_000, rng: seq(d20(1), d20(15), d20(15), d20(15)) }))!;
-  assertMatch(r2.text, /💥 nat 1!/);
+  assertMatch(r2.text, /while you were away: Chapter 2: The Sealed Door 💥\. Chapter 3: .+ 📜 Chapter 5\/5 — /);
   assertMatch(r2.text, /🏆 "The Drowned Bell" complete! 4\/5 checks passed/);
   assert(r2.done);
   const done = (await db.getAdventure(CH, "mira"))!;

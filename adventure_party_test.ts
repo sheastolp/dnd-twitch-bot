@@ -8,6 +8,7 @@ const dir = Deno.makeTempDirSync();
 Deno.env.set("DB_PATH", `${dir.replaceAll("\\", "/")}/test.sqlite`);
 Deno.env.set("ORRERY", "off");
 Deno.env.set("ORRERY_NO_TIMER", "1");
+Deno.env.set("ADVENTURE_STORY_GAP_MS", "0");
 Deno.env.set("TWITCH_CLIENT_ID", "x");
 Deno.env.set("TWITCH_CLIENT_SECRET", "x");
 Deno.env.set("TWITCH_BOT_ID", "999");
@@ -78,7 +79,8 @@ Deno.test("bare !adventure shows the menu and starts nothing; !adventure start d
 
   const start = await say(CH, "!adventure start");
   assertMatch(start, /begins "/);
-  assertMatch(start, /Chapter 1 resolves in ~3m/);
+  assertMatch(start, /🎯 The goal: get through 5 chapters .+ A chapter resolves every 3m/);
+  assertMatch(start, /➡️ Next, in ~3m: Chapter 1\/5 — .+ How should Mira handle it\? !adventure 1 = /);
   assert(sent.every((m) => m.length <= 300), start);
   const s = (await db.getAdventure(CH, "mira"))!;
   assertEquals([s.finished_at, s.hunt], [0, 1]);
@@ -149,7 +151,7 @@ Deno.test("invite, join and leave: hearts follow the party, rewards go to everyo
   // A chapter: both earn the XP.
   const before = (await getCharacter("pal", CH))!.xp;
   const r = (await A.settleAdventure((await db.getAdventure(CH, "lead"))!, { now: s.next_at, rng: seq(d20(15)) }))!;
-  assertMatch(r.text, /^(❤️|🖤)+ · 📜 @Lead @Pal /);
+  assertMatch(r.text, /^(❤️|🖤)+ · @Lead @Pal 📜 Chapter 1\/5/);
   assertMatch(r.text, /XP each/);
   assert((await getCharacter("pal", CH))!.xp > before);
 
@@ -174,9 +176,10 @@ Deno.test("hunting on the road fights a monster each chapter", async () => {
   await say(CH, "!adventure start", "hunter");
   const s = (await db.getAdventure(CH, "hunter"))!;
   const r = (await A.settleAdventure(s, { now: s.next_at, rng: seq(d20(15)) }))!;
-  assertMatch(r.text, /🏹 On the road, (Hunter beats a .+ in \d+ rounds?|a .+ drives Hunter off \(-1❤️\))/);
+  assertMatch(r.text, /🏹 On the road, an? .+ \(CR [\d/]+\) attacks! (Hunter beats it in \d+ rounds?, ending on \d+\/200 HP|After \d+ rounds? it drives Hunter off, and the party loses a ❤️)/);
+  assert(r.messages.every((m) => m.length <= A.STORY_MAX), r.messages.join("\n"));
   assertMatch((await db.getAdventure(CH, "hunter"))!.log, /🏹 On the road/);
   // The one-message version keeps the timing.
-  assertMatch(r.summary, /🏹 (beat|lost to) a .+ Next: chapter 2\/5 resolves in ~3m — !adventure 1 \/ 2 to choose:/);
+  assertMatch(r.summary, /🏹 (beat|lost to) an? .+ Next: chapter 2\/5 resolves in ~3m — !adventure 1 \/ 2 to choose:/);
   assert(r.summary.length <= 300, r.summary);
 });

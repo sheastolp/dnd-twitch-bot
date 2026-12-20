@@ -44,14 +44,15 @@ import { recordBattle } from "./battle_log.ts";
 import { awardMonsterXp } from "./characters.ts";
 import { awardMonsterLoot } from "./loot.ts";
 import { formatCoins } from "./coins.ts";
-import { sendChatMessages } from "./twitch.ts";
+import { sendChatMessage, sendChatMessages } from "./twitch.ts";
 import { recordMonsterOutcome, summonMonster } from "./bestiary.ts";
 import { simulateMonsterFight } from "./battle.ts";
 import { creditBounty } from "./hoard.ts";
 import { stampHunt } from "./huntcooldown.ts";
 import { handleAutohuntCommand } from "./autohunt.ts";
 import { forgetOptionCache, formatValue, optionDef, optNum, parseOptionInput, setOptionValue } from "./channel_options.ts";
-import { attackAbility, healthFirst, HEALTH_SEP, modifier } from "./utils.ts";
+import { attackAbility, healthFirst, HEALTH_SEP, modifier, splitChatMessage } from "./utils.ts";
+import { withArticle } from "./combat_shared.ts";
 import type { Ability, Character } from "./types.ts";
 import { type Approach, CHAPTERS, type CheckAbility, FINALES, type Quest, QUESTS, type Scene, SCENES } from "./adventure_data.ts";
 import {
@@ -149,8 +150,17 @@ export function sceneAt(plan: Plan, index: number): Scene {
 
 /** Fills a text's {hero}/{place}/{foe}/{prize}. */
 export function fill(text: string, quest: Quest, hero: string): string {
-  return text.replace(/\{(hero|place|foe|prize)\}/g, (_, k) => (k === "hero" ? hero : quest[k as "place" | "foe" | "prize"]));
+  return text
+    .replace(/\{(hero|place|foe|prize)\}/g, (_, k) => (k === "hero" ? hero : quest[k as "place" | "foe" | "prize"]))
+    // "the Bell-Wraith" opening a sentence.
+    .replace(/([.!?] )([a-z])/g, (_, end, c) => end + c.toUpperCase());
 }
+
+/** A whole sentence or more: capitalized at the start too. */
+const fillSentence = (text: string, quest: Quest, hero: string) => {
+  const t = fill(text, quest, hero);
+  return t.charAt(0).toUpperCase() + t.slice(1);
+};
 
 type Hero = Pick<Character, "scores" | "proficiency" | "cls" | "level">;
 
@@ -293,6 +303,58 @@ export function chapterLine(r: ChapterRoll, scene: Scene, quest: Quest, hero: st
   }.`;
 }
 
+// ── The story in chat ──
+
+/** One chat message's worth: the bot's own limit (twitch.ts), so a story
+ * message is posted whole instead of being cut down to a summary and a link. */
+export const STORY_MAX = 300;
+
+/** "📜 Chapter 2/5 — The Rope Bridge: The only way on to … creak in the wind." */
+export function sceneSetupText(scene: Scene, quest: Quest, hero: string, chapterNo: number): string {
+  return `📜 Chapter ${chapterNo}/${CHAPTERS} — ${scene.title}: ${fillSentence(scene.setup, quest, hero)}`;
+}
+
+/** What the hero did, the roll spelled out, and what came of it:
+ * "Mira crosses slow and careful. DEX check: 🎲14 +5 = 19, needed 12 → ✔ success! Mira tests every plank…" */
+export function outcomeText(r: ChapterRoll, scene: Scene, quest: Quest, hero: string): string {
+  const a = scene.options[r.option];
+  const verdict = r.crit ? "✨ natural 20, success!" : r.fumble ? "💥 natural 1, failed!" : r.success ? "✔ success!" : "✘ failed!";
+  return `${hero} ${fill(a.label, quest, hero)}. ${r.ability} check: 🎲${r.roll} ${signed(r.bonus).replace(/^([+-])/, "$1 ")} = ${r.total}, needed ${r.dc} → ${verdict} ${hero} ${
+    fill(r.success ? a.win : a.lose, quest, hero)
+  }.`;
+}
+
+/** The coming scene and how to choose: two segments (the setup, then the choices). */
+export function nextSegments(c: Hero, plan: Plan, chapterIndex: number, hero: string, inMs: number): string[] {
+  const quest = QUESTS[plan.quest];
+  const scene = sceneAt(plan, chapterIndex);
+  return [
+    `➡️ Next, in ~${waitText(inMs)}: ${sceneSetupText(scene, quest, hero, chapterIndex + 1).replace(/^📜 /, "")}`,
+    `How should ${hero} handle it? ${choiceText(c, scene, quest, hero)}. You can switch until it resolves; with no pick, the hero goes with their best stat.`,
+  ];
+}
+
+/** Packs segments into chat messages of at most `max` characters, in order;
+ * each group starts a new message. A segment too long on its own is split at a space. */
+export function packMessages(groups: string[][], max = STORY_MAX): string[] {
+  const out: string[] = [];
+  for (const group of groups) {
+    let cur = "";
+    for (const seg of group.map((g) => g.replace(/\s+/g, " ").trim()).filter(Boolean)) {
+      // A long segment breaks between sentences, and only mid-sentence if one sentence is too long by itself.
+      const sentences = seg.length > max ? seg.split(/(?<=[.!?])\s+/) : [seg];
+      for (const piece of sentences.flatMap((t) => (t.length > max ? splitChatMessage(t, max) : [t]))) {
+        if (cur && cur.length + 1 + piece.length > max) {
+          out.push(cur);
+          cur = piece;
+        } else cur = cur ? `${cur} ${piece}` : piece;
+      }
+    }
+    if (cur) out.push(cur);
+  }
+  return out;
+}
+
 // ── Party ──
 
 /** One hero on an adventure: the leader, or a member riding along. */
@@ -338,7 +400,9 @@ async function loadParty(broadcasterId: string, leader: string, leaderName: stri
 }
 
 export interface AdventureReport {
-  /** The chat message: every chapter resolved this time, then what's next or how it ended. */
+  /** What chat gets: the story, a few messages of at most STORY_MAX characters each. */
+  messages: string[];
+  /** All of it as one text (the messages joined). */
   text: string;
   /** A shorter stand-in for chat when `text` won't fit in one message. */
   summary: string;
@@ -364,11 +428,24 @@ async function huntOnTheRoad(bid: string, party: Member[], index: number, pay: P
   await recordBattle(bid, { kind: "adventure", side: m.name, foe: monster.name, outcome: fight.won ? "win" : "loss" });
   // Manual hunts respect the cooldown from this fight, as they do after an autohunt bout.
   await stampHunt(bid, [m.username]);
-  if (!fight.won) return { line: `🏹 On the road, a ${monster.name} drives ${m.name} off (-1❤️).`, short: `🏹 lost to a ${monster.name}`, xp: 0, copper: 0, gritLost: 1 };
+  if (!fight.won) {
+    return {
+      line: `🏹 On the road, ${withArticle(monster.name)} (CR ${monster.cr}) attacks! After ${plural(fight.rounds, "round")} it drives ${m.name} off, and the party loses a ❤️.`,
+      short: `🏹 lost to ${withArticle(monster.name)}`,
+      xp: 0,
+      copper: 0,
+      gritLost: 1,
+    };
+  }
   const paid = await pay(monster.cr);
   const bounty = await creditBounty(bid, m.username, monster.name);
   const reward = paid.xp || paid.copper ? ` (${rewardsText(paid.xp, paid.copper, party.length > 1)})` : "";
-  return { line: `🏹 On the road, ${m.name} beats a ${monster.name} in ${plural(fight.rounds, "round")}${reward}.${bounty}`, short: `🏹 beat a ${monster.name}`, ...paid, gritLost: 0 };
+  return {
+    line: `🏹 On the road, ${withArticle(monster.name)} (CR ${monster.cr}) attacks! ${m.name} beats it in ${plural(fight.rounds, "round")}, ending on ${Math.max(0, fight.playerHp)}/${c.hpMax} HP${reward}.${bounty}`,
+    short: `🏹 beat ${withArticle(monster.name)}`,
+    ...paid,
+    gritLost: 0,
+  };
 }
 
 /**
@@ -388,6 +465,8 @@ export async function settleAdventure(
   const lines: string[] = [];
   /** The same chapters in a few words each, for the summary. */
   const shorts: string[] = [];
+  /** Each chapter's story, in segments (setup, outcome, rewards, the road…). */
+  const stories: string[][] = [];
   let s = session;
   let ended = "";
   const leveled = new Map<string, number>();
@@ -402,6 +481,7 @@ export async function settleAdventure(
     if (party[0]?.username !== username) {
       ended = "stopped";
       lines.push(`${name}'s hero is no longer on the roster, so the adventure is over.`);
+      stories.push([lines[lines.length - 1]]);
       break;
     }
     const many = party.length > 1;
@@ -438,6 +518,11 @@ export async function settleAdventure(
     const drop = found ? ` ${many ? `${member.name}: ` : ""}${await takeItem(bid, member.username, found)}` : "";
     let text = line + (xp || copper ? ` ${rewardsText(xp, copper, many)}.` : "") + drop;
     let logLine = line + drop;
+    // The story: what's happening, what the hero did and what came of it, and what that means.
+    const story = [sceneSetupText(scene, quest, name, index + 1), outcomeText(r, scene, quest, member.name)];
+    if (r.success) story.push(xp || copper ? `Reward: ${rewardsText(xp, copper, many)}.` : "");
+    else story.push(`That costs ${gritLost === 2 ? "two hearts" : "a heart"}.`);
+    if (drop) story.push(drop.trim());
     let short = `${scene.title} ${r.crit ? "✨" : r.fumble ? "💥" : r.success ? "✔" : "✘"}`;
     // A monster on the road — not at the finale, and not once the hearts are gone.
     if (s.hunt && !finale && s.grit - gritLost > 0) {
@@ -448,10 +533,12 @@ export async function settleAdventure(
         gritLost += road.gritLost;
         text += ` ${road.line}`;
         logLine += ` ${road.line}`;
+        story.push(road.line);
         short += ` ${road.short}`;
       }
     }
     lines.push(text);
+    stories.push(story);
     shorts.push(short + (xp ? ` +${xp} XP` : ""));
     await addAdventureProgress(bid, username, { success: r.success, gritLost, xp, copper, levels: leaderLevels, line: logLine });
     s = (await getAdventure(bid, username)) ?? s;
@@ -486,6 +573,7 @@ export async function settleAdventure(
     : ` 🎉 ${[...leveled].map(([n, l]) => `${n} reaches level ${l}`).join(", ")}!`;
   let tail: string;
   let briefTail = "";
+  let next: string[] = [];
   if (ended === "won") tail = `🏆 "${quest.title}" complete! ${totals}.${level}`;
   else if (ended === "fled") tail = `🏳️ "${quest.title}" ends in retreat: ${totals}.${level}`;
   else if (ended === "fallen") tail = `💀 Out of hearts, ${who} limps home. "${quest.title}" ends at chapter ${s.chapter}/${CHAPTERS}: ${totals}.${level}`;
@@ -494,6 +582,7 @@ export async function settleAdventure(
     const hero = party[0]?.hero ?? (await loadHero(username, bid));
     tail = level + (hero ? ` ${nextUpText(hero, plan, s.chapter, name, s.next_at - now)}` : "");
     briefTail = level + (hero ? ` ${nextUpText(hero, plan, s.chapter, name, s.next_at - now, true)}` : "");
+    next = hero ? nextSegments(hero, plan, s.chapter, name, s.next_at - now) : [];
   }
   if (ended) {
     const { restMs } = await adventureTimings(bid);
@@ -509,12 +598,26 @@ export async function settleAdventure(
   const summary = `${head}${shorts.join(" · ")}${shorts.length ? ". " : ""}${
     ended ? tail : `${level} Next: chapter ${s.chapter + 1}/${CHAPTERS} resolves in ~${waitText(s.next_at - now)} — !adventure 1 / 2 to choose:`
   }`;
-  return { text, summary: squash(summary), done: !!ended };
+  // The story for chat. Chapters caught up at once (the stream was offline)
+  // are told in brief, all but the latest; the latest is told in full.
+  const earlier = shorts.slice(0, -1).map((t, i) => `Chapter ${s.chapter - shorts.length + i + 1}: ${t}.`);
+  const latest = stories[stories.length - 1] ?? [];
+  const opening = healthFirst(health, `@${name}${tags}${earlier.length ? ` — while you were away: ${earlier.join(" ")}` : ""}`);
+  const closing = ended ? [tail] : [level.trim()];
+  const messages = packMessages([[opening, ...latest, ...closing], next]);
+  return { messages, text: messages.join(" "), summary: squash(summary), done: !!ended };
 }
 
-export function postAdventureReport(r: AdventureReport, broadcasterId: string) {
-  return sendChatMessages(r.text, broadcasterId, { summary: r.summary, ai: false });
+/** Posts the story, one short message after another. */
+export async function postAdventureReport(r: AdventureReport, broadcasterId: string) {
+  for (let i = 0; i < r.messages.length; i++) {
+    if (i) await new Promise((ok) => setTimeout(ok, STORY_GAP_MS));
+    await sendChatMessage(r.messages[i], broadcasterId, [], { ai: false, whisper: false });
+  }
 }
+
+/** Pause between a story's messages, so chat reads them in order. */
+const STORY_GAP_MS = Number(Deno.env.get("ADVENTURE_STORY_GAP_MS") ?? 800);
 
 const SETTINGS: Record<string, string> = {
   chapter: "adventure.chapter", chapters: "adventure.chapter", time: "adventure.chapter", length: "adventure.chapter",
@@ -696,18 +799,16 @@ export async function handleAdventureCommand(
     const head = `📜 "${quest.title}" — ${running.chapter}/${CHAPTERS} chapters done, ${running.successes} checks passed, ${
       rewardsText(running.total_xp, running.total_copper, many)
     }.`;
-    await sendChatMessages(
-      healthFirst(health, `@${display} ${head}${members} ${party[0] ? nextUpText(party[0].hero, plan, running.chapter, running.display_name, running.next_at - now) : ""}${pick} Hunting on the road: ${
-        running.hunt ? "on" : "off"
-      }. ${membership ? "!adventure leave" : "!adventure stop"} to head home.`),
-      broadcasterId,
-      {
-        ai: false,
-        summary: healthFirst(health, `${head} Chapter ${running.chapter + 1}/${CHAPTERS} (${scene.title}) resolves in ~${waitText(running.next_at - now)}${
-          running.pick ? `, you picked ${running.pick}` : ""
-        } — !adventure 1 / 2 until then. The choices:`),
-      },
-    );
+    const home = membership ? "!adventure leave" : "!adventure stop";
+    await postAdventureReport({
+      messages: packMessages([
+        [healthFirst(health, `@${display} ${head}${members} Hunting on the road: ${running.hunt ? "on" : "off"}. ${home} to head home.`)],
+        [...(party[0] ? nextSegments(party[0].hero, plan, running.chapter, running.display_name, running.next_at - now) : []), pick.trim()],
+      ]),
+      text: "",
+      summary: "",
+      done: false,
+    }, broadcasterId);
     return true;
   }
 
@@ -768,14 +869,14 @@ export async function handleAdventureCommand(
     hunt: 1,
   });
   const health = hearts(maxGrit, maxGrit);
-  const intro = healthFirst(health, `📜 @${display} begins "${quest.title}": ${fill(quest.hook, quest, display)}`);
-  const pace = `${CHAPTERS} chapters, each resolves after ${waitText(timings.chapterMs)}, with a monster on the road each one (!adventure hunt off to skip).`;
-  let next = nextUpText(c, plan, 0, display, timings.chapterMs);
-  if (`${intro} ${next}`.length > CHAT_MAX) next = nextUpText(c, plan, 0, display, timings.chapterMs, true);
-  await sendChatMessages(`${intro} ${next}`, broadcasterId, {
-    ai: false,
-    summary: `${health}${HEALTH_SEP}📜 @${display} begins "${quest.title}"! ${pace} Chapter 1 resolves in ~${waitText(timings.chapterMs)} — !adventure 1 / 2 to choose:`,
-  });
+  const intro = healthFirst(health, `📜 @${display} begins "${quest.title}": ${fillSentence(quest.hook, quest, display)}`);
+  const goal = `🎯 The goal: get through ${CHAPTERS} chapters in ${quest.place}, then face ${quest.foe} and win ${quest.prize}. ` +
+    `Each chapter is an ability check; a pass earns XP and loot, a fail costs a ❤️, and with no hearts left the quest is over. ` +
+    `A chapter resolves every ${waitText(timings.chapterMs)}, with a monster on the road each time (!adventure hunt off to skip).`;
+  await postAdventureReport(
+    { messages: packMessages([[intro], [goal], nextSegments(c, plan, 0, display, timings.chapterMs)]), text: "", summary: "", done: false },
+    broadcasterId,
+  );
   return true;
 }
 
