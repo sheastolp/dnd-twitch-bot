@@ -56,7 +56,7 @@ export interface ReplyInitiator { userId: string; login: string; display: string
 /** How long this request's first reply took, piece by piece (reply_timing.ts). */
 export type ReplyClock = { startedAt: number; ai: number; queue: number; twitch: number; done: boolean };
 
-const requestScope = new AsyncLocalStorage<{ initiator?: ReplyInitiator; whisperReplies?: WhisperMode; whisperIntro?: WhisperIntro; whisperNoticed?: boolean; deferred: Promise<unknown>[]; clock?: ReplyClock }>();
+const requestScope = new AsyncLocalStorage<{ initiator?: ReplyInitiator; whisperReplies?: WhisperMode; whisperIntro?: WhisperIntro; whisperNoticed?: boolean; panelReplies?: string[]; deferred: Promise<unknown>[]; clock?: ReplyClock }>();
 
 /** This request's reply clock (started when the request began), or undefined outside a request. */
 export function replyClock(): ReplyClock | undefined {
@@ -101,6 +101,18 @@ export function setReplyInitiator(initiator: ReplyInitiator) {
 
 export function getReplyInitiator(): ReplyInitiator | undefined {
   return requestScope.getStore()?.initiator;
+}
+
+/** Collects a copy of this request's replies into `into`, for a command that
+ * came from a button on the Twitch panel (main.ts runPanelCommand). A reply
+ * that would have been whispered is shown on the panel instead. */
+export function collectPanelReplies(into: string[]) {
+  const store = requestScope.getStore();
+  if (store) store.panelReplies = into;
+}
+
+export function panelReplies(): string[] | undefined {
+  return requestScope.getStore()?.panelReplies;
 }
 
 /** false = chat; true = replies addressed to the chatter are whispered

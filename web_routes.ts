@@ -42,7 +42,7 @@ import { handleMotdAdminRoute } from "./motd.ts";
 import { handleAiAdminRoute } from "./ai_model.ts";
 import { handleOperatorLogin, isOperatorRequest, operatorUnauthorized } from "./operator_auth.ts";
 import { handleOverlayRoute } from "./overlay.ts";
-import { handleExtensionRoute } from "./extension.ts";
+import { handleExtensionRoute, type PanelCommandRunner } from "./extension.ts";
 import { CHANNEL_STATUS_CSS, CONNECT_SCOPES, listChannelStatuses, renderAdminChannelsPage } from "./channel_status.ts";
 import { handleHowtoRoute } from "./howto.ts";
 import { FAVICON_PATHS, handleFavicon } from "./favicon.ts";
@@ -73,7 +73,7 @@ const SUPPORT_CONTACT_HTML = SUPPORT_URL
   ? `<a href="${escapeHtml(SUPPORT_URL)}">${escapeHtml(SUPPORT_URL)}</a>`
   : `the operator on the <a href="${DISCORD_INVITE_URL}" target="_blank" rel="noopener">GuildScribe Discord</a>`;
 
-export async function handleWebRoute(req: Request, url: URL, path: string): Promise<Response | null> {
+export async function handleWebRoute(req: Request, url: URL, path: string, runPanelCommand: PanelCommandRunner): Promise<Response | null> {
   // ── Static / GET routes ──
   // NOTE: activity logs are intentionally NOT exposed as a public web route.
   // They contain per-channel usernames and command text; the only way to see
@@ -379,9 +379,9 @@ export async function handleWebRoute(req: Request, url: URL, path: string): Prom
     if (overlay) return overlay;
   }
   // Twitch Extension backend (panel + video overlay poll /ext/state with
-  // their extension JWT) — see extension.ts.
+  // their extension JWT; the panel's buttons POST /ext/action) — see extension.ts.
   if (path.startsWith("/ext/")) {
-    const ext = await handleExtensionRoute(req, path);
+    const ext = await handleExtensionRoute(req, path, runPanelCommand);
     if (ext) return ext;
   }
 

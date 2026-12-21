@@ -1,12 +1,18 @@
 // GuildScribe panel: "My Hero" (the viewer's own sheet, purse and party),
-// "The Guild" (raid boss, fights under way, giveaway, leaderboards) and
-// "The Delve" (The Endless Delve as it stands on stream; hidden when the
+// "Adventure" (buttons for !adventure, !autohunt and !dndduel; hidden when the
+// channel has all of them switched off),
+// "Guild" (raid boss, fights under way, giveaway, leaderboards) and
+// "Delve" (The Endless Delve as it stands on stream; hidden when the
 // channel has it switched off).
 (function () {
   "use strict";
   var R = GS.R;
   var tab = "hero";
   var last = null;
+  var busy = false; // an action is on its way
+  var armed = null; // a "sure?" button waiting for its second press
+  var armTimer = null;
+  var target = ""; // what's typed in the duel box, kept across redraws
   var $ = function (id) { return document.getElementById(id); };
 
   function heroTab(s) {
@@ -14,6 +20,15 @@
     if (!v.shared) return R.shareCta();
     if (!v.character) return R.noHero(v) + (v.party ? R.party(v.party) : "");
     return R.hero(v);
+  }
+
+  function playTab(s) {
+    var v = s.viewer || {};
+    if (!v.shared) return R.shareCta();
+    if (!v.character) return R.noHero(v);
+    if (!v.play) return '<div class="cta muted">Looking for your hero…</div>';
+    var staff = s.role === "broadcaster" || s.role === "moderator";
+    return R.play(s.play, v.play, { closed: !s.channel.live && !staff, busy: busy, armed: armed, target: target });
   }
 
   function guildTab(s) {
@@ -34,21 +49,78 @@
     if (!s.connected) { $("body").innerHTML = R.notConnected(); return; }
     var delveOn = !!s.delve;
     $("tab-delve").classList.toggle("hidden", !delveOn);
-    if (tab === "delve" && !delveOn) selectTab("hero");
+    $("tab-play").classList.toggle("hidden", !s.play);
+    if ((tab === "delve" && !delveOn) || (tab === "play" && !s.play)) selectTab("hero");
+    // The body is redrawn on every update: put focus and the caret back where they were.
+    var at = document.activeElement;
+    var focusId = at && $("body").contains(at) ? at.id : "";
+    var caret = focusId === "duel-target" ? [at.selectionStart, at.selectionEnd] : null;
     var scroll = $("body").scrollTop;
-    $("body").innerHTML = tab === "hero" ? heroTab(s) : tab === "delve" ? R.delve(s.delve, s.viewer && s.viewer.name) : guildTab(s);
+    $("body").innerHTML = tab === "hero" ? heroTab(s) : tab === "play" ? playTab(s) : tab === "delve" ? R.delve(s.delve, s.viewer && s.viewer.name) : guildTab(s);
     $("body").scrollTop = scroll;
+    var back = focusId && $(focusId);
+    if (back) {
+      back.focus({ preventScroll: true });
+      if (caret) back.setSelectionRange(caret[0], caret[1]);
+    }
+  }
+
+  function note(text, bad) {
+    $("note").textContent = text || "";
+    $("note").classList.toggle("hidden", !text);
+    $("note").classList.toggle("bad", !!bad);
+  }
+
+  function disarm() { clearTimeout(armTimer); armed = null; }
+
+  function act(btn) {
+    if (busy) return;
+    var name = btn.dataset.act;
+    if (btn.hasAttribute("data-sure") && armed !== name) {
+      disarm();
+      armed = name;
+      armTimer = setTimeout(function () { armed = null; render(); }, 4000);
+      render();
+      return;
+    }
+    disarm();
+    var body = { action: name };
+    if (btn.dataset.minutes) body.minutes = Number(btn.dataset.minutes);
+    if (name === "duel-challenge") {
+      body.target = target.trim();
+      body.classic = btn.dataset.classic === "1";
+      if (!body.target) { note("Type the Twitch name of who you want to duel.", true); $("duel-target").focus(); return; }
+    }
+    busy = true;
+    note("Sending word to the guild…");
+    render();
+    GS.act(body, function (r) {
+      busy = false;
+      if (r.ok && name === "duel-challenge") target = "";
+      note(r.ok ? r.replies.join("\n") : r.error, !r.ok);
+      render();
+    });
   }
 
   document.querySelector(".tabs").addEventListener("click", function (e) {
     var b = e.target.closest("button[data-tab]");
     if (!b) return;
     selectTab(b.dataset.tab);
+    if (!busy) note("");
+    disarm();
     $("body").scrollTop = 0;
     render();
   });
   $("body").addEventListener("click", function (e) {
     if (e.target.closest("[data-action=share]")) GS.requestShare();
+    var b = e.target.closest("button[data-act]");
+    if (b) act(b);
+  });
+  $("body").addEventListener("input", function (e) {
+    if (e.target.id === "duel-target") target = e.target.value;
+  });
+  $("body").addEventListener("keydown", function (e) {
+    if (e.key === "Enter" && e.target.id === "duel-target") { e.preventDefault(); act($("duel-quick")); }
   });
 
   $("head").innerHTML = R.header(null);

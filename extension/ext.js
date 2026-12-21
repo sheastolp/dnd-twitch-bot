@@ -1,9 +1,9 @@
 // GuildScribe Twitch Extension — shared code for the panel, video overlay and
 // config views: talks to the Twitch helper, polls the bot's /ext/state with the
-// extension JWT, and renders the parchment sections each view stacks up.
+// extension JWT, sends the panel's button presses to /ext/action, and renders the parchment sections each view stacks up.
 //
 // Open any view with ?demo=1 (or ?demo=noshare / ?demo=nohero / ?demo=off /
-// ?demo=nodelve) outside Twitch to see it with sample data.
+// ?demo=nodelve / ?demo=idle / ?demo=duel / ?demo=offline) outside Twitch to see it with sample data.
 (function () {
   "use strict";
 
@@ -205,6 +205,102 @@
     return out + R.delveHow(d);
   };
 
+  // ── The Adventure tab ──
+
+  /** "3 min", "1 h 5 min"; "any moment" once it's due (the bot looks every minute or so). */
+  function wait(ms) {
+    if (!(ms > 0)) return "any moment";
+    var m = Math.ceil(ms / 60000);
+    return m < 60 ? m + " min" : Math.floor(m / 60) + " h" + (m % 60 ? " " + (m % 60) + " min" : "");
+  }
+  function within(ms) { return ms > 0 ? "in " + wait(ms) : "any moment"; }
+
+  /** An action button. o: id, cls, sure (asks for a second press), data (extra attributes), off, pressed. */
+  function actBtn(ui, act, label, o) {
+    o = o || {};
+    var id = o.id || act;
+    var asking = o.sure && ui.armed === act;
+    return '<button type="button" class="btn ' + (o.cls || "") + (asking ? " asking" : "") + '" id="' + id + '" data-act="' + act + '"' + (o.sure ? " data-sure" : "") + (o.data || "") +
+      (o.pressed != null ? ' aria-pressed="' + o.pressed + '"' : "") + (ui.busy || ui.closed || o.off ? " disabled" : "") + ">" +
+      (asking ? "Sure? Press again" : label) + "</button>";
+  }
+  function acts(html) { return '<div class="acts">' + html + "</div>"; }
+  function chip(label, value) { return '<span class="chip">' + label + " <b>" + esc(value) + "</b></span>"; }
+  function plural(n, w) { return n + " " + w + (n === 1 ? "" : "s"); }
+
+  var OUTCOMES = { won: "completed", fled: "fled", fallen: "out of hearts", stopped: "headed home" };
+
+  R.adventure = function (a, ui) {
+    var r = a.running;
+    if (!r) {
+      var l = a.last;
+      var out = l ? '<div class="small muted">Last time: “' + esc(l.quest) + "”, " + (OUTCOMES[l.outcome] || "ended") + " after " + plural(l.chapter, "chapter") + ", +" + l.xp + " XP" +
+        (l.gold ? " and " + esc(l.gold) : "") + ".</div>" : '<div class="small">A short quest your hero plays in ' + a.chapters + " chapters, about " + wait(a.chapterMs) + " each.</div>";
+      if (a.restMs > 0) out += '<div class="small">Your hero is resting. Ready again ' + within(a.restMs) + ".</div>";
+      return sec("Adventure", out + acts(actBtn(ui, "adventure-start", "Set out", { cls: "wide", off: a.restMs > 0 })));
+    }
+    var hearts = "❤️".repeat(r.hearts) + "🖤".repeat(Math.max(0, r.maxHearts - r.hearts));
+    var body = '<div class="quest"><span class="hearts" role="img" aria-label="' + r.hearts + " of " + r.maxHearts + ' hearts left">' + hearts + "</span> <b>" + esc(r.quest) + "</b></div>" +
+      '<div class="chips">' + chip("Passed", r.passed) + chip("XP", "+" + r.xp) + (r.gold ? chip("Coin", r.gold) : "") + "</div>" +
+      (r.party.length ? '<div class="small muted">' + (r.leader ? "With " + esc(r.leader) + "'s party: " : "Party: ") + r.party.map(esc).join(", ") + "</div>" : "") +
+      '<div class="scene"><b>' + esc(r.scene) + '.</b> ' + esc(r.setup) + "</div>";
+    body += r.options.map(function (o, i) {
+      var n = i + 1;
+      return actBtn(ui, "adventure-" + n, "<span>" + esc(cap(o.by ? o.by + " " + o.label : o.label)) + '</span><span class="check">' + esc(o.check) + "</span>", { cls: "choice", pressed: r.pick === n });
+    }).join("");
+    body += '<div class="small muted">Resolves ' + within(r.nextInMs) + ". " + (r.pick ? "You can switch until then." : "No pick? Your hero does what they're best at.") + "</div>";
+    body += acts(
+      (r.leader ? "" : actBtn(ui, r.hunt ? "adventure-hunt-off" : "adventure-hunt-on", "Road monsters: " + (r.hunt ? "on" : "off"), { id: "adventure-hunt", cls: "plain" })) +
+      actBtn(ui, "adventure-stop", r.leader ? "Leave party" : "Head home", { cls: "plain", sure: true }));
+    return sec("Adventure", body, "Chapter " + r.chapter + " of " + a.chapters);
+  };
+
+  var TRIPS = [[15, "15 min"], [30, "30 min"], [60, "1 h"], [120, "2 h"]];
+
+  R.autohunt = function (h, waitMs, ui) {
+    if (h) {
+      return sec("Autohunt", '<div class="chips">' + chip("Won", h.wins) + chip("Lost", h.losses) + chip("XP", "+" + h.xp) + (h.gold ? chip("Coin", h.gold) : "") + "</div>" +
+        '<div class="small muted">' + (h.endsInMs > 0 ? "Next monster " + within(h.nextInMs) + "." : "The trip is over; your hero is on the way back.") + "</div>" +
+        acts(actBtn(ui, "autohunt-stop", "Call back", { cls: "plain", sure: true })), h.endsInMs > 0 ? wait(h.endsInMs) + " left" : "");
+    }
+    return sec("Autohunt", '<div class="small">Your hero hunts on their own and brings back XP and loot. For how long?</div>' +
+      acts(TRIPS.map(function (t) {
+        return actBtn(ui, "autohunt-start", t[1], { id: "autohunt-" + t[0], data: ' data-minutes="' + t[0] + '"', off: waitMs > 0 });
+      }).join("")) + (waitMs > 0 ? '<div class="small muted">Your hero can hunt again ' + within(waitMs) + ".</div>" : ""));
+  };
+
+  R.duel = function (f, d, waitMs, ui) {
+    var out = "";
+    if (d.active) {
+      var a = d.active;
+      out += '<div><b>You ' + a.hp + " HP</b> · " + esc(a.foe) + " " + a.foeHp + ' HP</div><div class="small muted">' + (a.yourTurn ? "Your turn." : "Waiting for " + esc(a.foe) + ".") + "</div>" +
+        acts(actBtn(ui, "duel-attack", "Attack", { off: !a.yourTurn }) + actBtn(ui, "duel-end", "End duel", { cls: "plain", sure: true }));
+    }
+    if (d.incoming) {
+      out += '<div><b>' + esc(d.incoming.from) + "</b> challenges you to a " + (d.incoming.classic ? "turn-based" : "quick") + " duel!</div>" +
+        acts(actBtn(ui, "duel-accept", "Accept") + actBtn(ui, "duel-decline", "Decline", { cls: "plain" }));
+    }
+    if (f.hunts) {
+      out += acts(actBtn(ui, "duel-monster", "Fight a monster", { cls: "wide", off: waitMs > 0 })) +
+        (waitMs > 0 ? '<div class="small muted">Ready for another monster ' + within(waitMs) + ".</div>" : "");
+    }
+    if (f.duels && !d.active) {
+      out += '<label class="small" for="duel-target">Or challenge a viewer</label>' +
+        '<input id="duel-target" type="text" maxlength="26" placeholder="Twitch name" autocomplete="off" autocapitalize="off" spellcheck="false" value="' + esc(ui.target) + '"' + (ui.closed ? " disabled" : "") + ">" +
+        acts(actBtn(ui, "duel-challenge", "Quick duel", { id: "duel-quick" }) + actBtn(ui, "duel-challenge", "Turn by turn", { id: "duel-classic", data: ' data-classic="1"' })) +
+        (d.outgoing ? '<div class="small muted">Waiting for ' + esc(d.outgoing.to) + " to accept.</div>" : "");
+    }
+    return out ? sec("Duel", out) : "";
+  };
+
+  /** f: which features the channel has on; p: what the viewer's hero is doing; ui: closed, busy, armed, target. */
+  R.play = function (f, p, ui) {
+    return (ui.closed ? '<div class="sec small"><b>The stream is offline.</b> These buttons work again when it\'s live.</div>' : "") +
+      (f.adventure ? R.adventure(p.adventure, ui) : "") +
+      (f.autohunt ? R.autohunt(p.autohunt, p.huntWaitMs, ui) : "") +
+      R.duel(f, p.duel, p.huntWaitMs, ui);
+  };
+
   R.notConnected = function () {
     return '<div class="cta"><p><b>GuildScribe isn\'t connected to this channel yet.</b></p>' +
       '<p class="muted small">The streamer can raise the guild banner at <b>guildscribe.tavernworks.dev</b>.</p></div>';
@@ -217,19 +313,42 @@
   var auth = null;
   var timer = null;
   var visible = true;
+  var acted = 0; // counts button presses, so a poll sent before one can't undo what it showed
 
   function emit(err) { listeners.forEach(function (fn) { fn(state, err || null); }); }
 
   function poll() {
     clearTimeout(timer);
     if (!auth || !visible) return;
+    var before = acted;
     fetch(EBS + "/ext/state", { headers: { Authorization: "Bearer " + auth.token } })
       .then(function (r) { return r.json().catch(function () { return { ok: false, error: "Bad reply (" + r.status + ")." }; }); })
       .then(function (s) {
+        if (before !== acted) return;
         if (s.ok) { state = s; emit(); } else emit(s.error || "GuildScribe is unreachable.");
       })
       .catch(function () { emit("GuildScribe is unreachable right now."); })
       .finally(function () { timer = setTimeout(poll, POLL_MS + Math.random() * 5000); });
+  }
+
+  /** Sends a button press; done({ ok, replies } or { ok: false, error }). */
+  function act(body, done) {
+    if (demo) { setTimeout(function () { done({ ok: true, replies: ["(Sample) In a stream, this is where the guild answers."] }); }, 400); return; }
+    if (!auth) { done({ ok: false, error: "Still connecting to Twitch. Try again in a moment." }); return; }
+    acted++;
+    fetch(EBS + "/ext/action", {
+      method: "POST",
+      headers: { Authorization: "Bearer " + auth.token, "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    })
+      .then(function (r) { return r.json().catch(function () { return { ok: false, error: "Bad reply (" + r.status + ")." }; }); })
+      .catch(function () { return { ok: false, error: "GuildScribe is unreachable right now." }; })
+      .then(function (r) {
+        acted++;
+        if (r.viewer && state) state = Object.assign({}, state, { viewer: r.viewer });
+        done(r);
+        emit();
+      });
   }
 
   var GS = {
@@ -246,6 +365,7 @@
       else if (demo) { state = demoState("1"); emit(); }
     },
     refresh: poll,
+    act: act,
     start: function () {
       if (demo) { state = demoState(demo); setTimeout(emit, 0); return; }
       twitch.onAuthorized(function (a) {
@@ -270,6 +390,17 @@
   function demoState(kind) {
     if (kind === "off") return { ok: true, connected: false };
     if (kind === "nodelve") { var s = demoState("1"); s.delve = { running: false, words: s.delve.words }; return s; }
+    if (kind === "offline") { var o = demoState("1"); o.channel.live = false; return o; }
+    if (kind === "idle" || kind === "duel") {
+      var i = demoState("1");
+      i.viewer.play = {
+        adventure: { chapters: 5, chapterMs: 180000, running: null, restMs: kind === "idle" ? 0 : 240000, last: { quest: "The Drowned Bell", outcome: "won", chapter: 5, xp: 240, gold: "1 gp 2 sp" } },
+        autohunt: null, huntWaitMs: kind === "idle" ? 0 : 90000,
+        duel: kind === "idle" ? { incoming: null, outgoing: { to: "Pipkin", classic: false }, active: null }
+          : { incoming: { from: "Quillon", classic: true }, outgoing: null, active: { foe: "Brannoc", yourTurn: true, hp: 19, foeHp: 27 } },
+      };
+      return i;
+    }
     var viewer = kind === "noshare" ? { shared: false } : kind === "nohero"
       ? { shared: true, name: "NewAdventurer", character: null, gold: { text: "4 cp", rank: 31 }, party: null }
       : {
@@ -285,11 +416,22 @@
           { name: "Brannoc", you: false, level: 5, cls: "fighter", hp: 41, hpMax: 44 },
           { name: "Sister_Ivy", you: false, level: 3, cls: "cleric", hp: 9, hpMax: 24 },
         ] },
+        play: {
+          adventure: { chapters: 5, chapterMs: 180000, restMs: 0, last: null, running: {
+            quest: "The Drowned Bell", chapter: 3, hearts: 2, maxHearts: 3, passed: 1, xp: 85, gold: "3 sp", nextInMs: 130000, hunt: true, leader: null, party: [],
+            scene: "The Sealed Door", setup: "An iron door blocks the way, covered in rust and runes.", pick: 1,
+            options: [{ label: "reads the runes", check: "INT +2", by: null }, { label: "puts a shoulder into it", check: "STR +3", by: null }],
+          } },
+          autohunt: { bouts: 4, wins: 3, losses: 1, xp: 310, gold: "8 sp", nextInMs: 200000, endsInMs: 2400000 },
+          huntWaitMs: 0,
+          duel: { incoming: null, outgoing: null, active: null },
+        },
       };
     return {
       ok: true, connected: true, role: "viewer",
       channel: { id: "1", name: "TavernKeeper", live: true },
       viewer: viewer,
+      play: { adventure: true, autohunt: true, hunts: true, duels: true },
       raid: { monster: "Young Green Dragon", cr: "8", ac: 18, hp: 61, hpMax: 136, raids: 2, slain: false, state: "Ready — type !rally in chat to sound the war horn.",
         contributors: [{ name: "Brannoc", damage: 38 }, { name: "Mirelle", damage: 22 }, { name: "Sister_Ivy", damage: 15 }] },
       battle: [{ kind: "party hunt", title: "The Lantern Bearers vs Owlbear", sides: [

@@ -3,7 +3,7 @@
 import { applyNicknames, getChannelNicknames, limitNameAppearances, lookupViewerNames, shortenNames } from "./mentions.ts";
 import { MAX_LOOKUP_MESSAGE_LENGTH } from "./data.ts";
 import { mentionAfterHealth, splitChatMessage } from "./utils.ts";
-import { claimWhisperNotice, defer, forgetWhisperIntro, getBotUserToken, getReplyInitiator, LONG_REPLY_PARTS, replySummary, sendWhisperParts, setWhisperReplies, WHISPER_MAX, whisperIntroNeeded, whisperMode } from "./whisper.ts";
+import { claimWhisperNotice, defer, forgetWhisperIntro, getBotUserToken, getReplyInitiator, LONG_REPLY_PARTS, panelReplies, replySummary, sendWhisperParts, setWhisperReplies, WHISPER_MAX, whisperIntroNeeded, whisperMode } from "./whisper.ts";
 import { saveReplyPage } from "./replypages.ts";
 import { recordMonitorEvent, sqlite } from "./db.ts";
 import { aiWordReply, type RewordGuard } from "./ai_voice.ts";
@@ -94,15 +94,25 @@ function logReply(broadcasterId: string, summary: string, detail = summary) {
  * The first whisper to a viewer the channel whispers without their asking
  * (or a quiet or busy chat, in auto mode) starts with WHISPER_INTRO: why, and how
  * to get chat replies. */
-async function whisperReplyInstead(text: string, broadcasterId: string, opts?: { log?: boolean; detail?: string; whisper?: boolean }): Promise<boolean> {
+async function whisperReplyInstead(text: string, broadcasterId: string, opts?: { log?: boolean; detail?: string; whisper?: boolean; summary?: string }): Promise<boolean> {
   const i = getReplyInitiator();
   const mode = whisperMode();
-  if (!i || i.broadcasterId !== broadcasterId || !mode || opts?.whisper === false) return false;
+  if (!i || i.broadcasterId !== broadcasterId || opts?.whisper === false) return false;
+  const panel = panelReplies();
+  if (!mode && !panel) return false;
   const m = text.match(/^([^\w@]*)@([^\s,:!?.]+)[\s,:]*/);
   const addressed = !!m && [i.login, i.display].some((n) => n.toLowerCase() === m[2].toLowerCase());
-  if (!addressed && mode !== "all") return false;
+  if (!addressed && mode !== "all" && !panel) return false;
   const body = (addressed ? m![1] + text.slice(m![0].length) : text).trim();
   if (!body) return false;
+  if (panel) {
+    // They're looking at the panel: it shows them everything (a long fight as
+    // its summary), so nothing is whispered.
+    panel.push(body.length > CHAT_MAX && opts?.summary ? opts.summary : body);
+    if (!addressed || !mode) return false; // and chat still gets it
+    if (opts?.log !== false) logReply(broadcasterId, body, opts?.detail ?? body);
+    return true;
+  }
   const intro = addressed ? await whisperIntroNeeded(i.userId) : null;
   const parts = splitChatMessage(body, WHISPER_MAX).filter((p) => p.trim());
   if (!(await sendWhisperParts(i.userId, intro ? [intro, ...parts] : parts))) {
@@ -303,7 +313,7 @@ export async function sendChatMessages(
 ): Promise<boolean> {
   if (opts?.ai !== false) text = await aiWordReply(text, broadcasterId);
   const original = text;
-  if (await whisperReplyInstead(text, broadcasterId, { detail: opts?.detail })) {
+  if (await whisperReplyInstead(text, broadcasterId, { detail: opts?.detail, summary: opts?.summary })) {
     noteReplySent(broadcasterId);
     return true;
   }
@@ -382,7 +392,7 @@ async function summarizeLongReply(
   const posted = await sendChatMessage(head + tail, broadcasterId, names, { log: false, whisper: false, ai: false });
   // Bonus copy by whisper; silently skipped until /connect-bot is done. In
   // whisper mode "all" the full reply was already whispered.
-  if (initiator && whisperMode() !== "all") await sendWhisperParts(initiator.userId, splitChatMessage(text, WHISPER_MAX).filter((p) => p.trim()));
+  if (initiator && whisperMode() !== "all" && !panelReplies()) await sendWhisperParts(initiator.userId, splitChatMessage(text, WHISPER_MAX).filter((p) => p.trim()));
   return posted;
 }
 

@@ -22,7 +22,7 @@ import { handleBribeCommand } from "./bribe.ts";
 import { gambleWaiting, handleGambleCommand, handleGamblePick } from "./gamble.ts";
 import { handleModSilenceCommand, handleSilenceCommand } from "./silence.ts";
 import { handlePeddlerAssault } from "./peddler_guard.ts";
-import { defer, ensureWhisperTables, runRequestScope, setReplyInitiator, setWhisperReplies } from "./whisper.ts";
+import { collectPanelReplies, defer, ensureWhisperTables, runRequestScope, setReplyInitiator, setWhisperReplies } from "./whisper.ts";
 import { handleWhisperAllCommand, handleWhisperMeCommand, wantsWhisperReplies } from "./whisperme.ts";
 import { ensureWhisperInboxSubscription, ensureWhisperInboxTables, forgetWhisperInboxSubscription, noteViewerChannel, whisperedCommand, whisperOffline } from "./whisper_inbox.ts";
 import { ensureReplyPageTables, purgeReplyPages } from "./replypages.ts";
@@ -84,6 +84,7 @@ import { handleWowCharCommand } from "./wow_chars.ts";
 import { ensureWowTrophyTables, handleWowTrophyCommand, purgeWowTrophyData } from "./wow_trophies.ts";
 import { ensureFactionWarTables, handleFactionWarCommand, maybeResolveFactionWarSafe, purgeFactionWarData } from "./wow_factionwar.ts";
 import { handleWebRoute } from "./web_routes.ts";
+import type { PanelCommand } from "./extension.ts";
 import { handleBuiltinChatCommand } from "./chat_builtin.ts";
 import { ensureChecklistTables, handleChecklistCommand, purgeChecklistData } from "./checklist.ts";
 import { ensureShotTables, handleShotCommand, purgeShotData } from "./shots.ts";
@@ -265,7 +266,7 @@ async function handleRequest(req: Request): Promise<Response> {
   const url = new URL(req.url);
   const path = url.pathname;
 
-  const routed = await handleWebRoute(req, url, path);
+  const routed = await handleWebRoute(req, url, path, runPanelCommand);
   if (routed) return routed;
 
   if (req.method !== "POST") return new Response("OK");
@@ -470,6 +471,10 @@ async function handleNotification(body: any): Promise<Response | void> {
     });
   }
   const viaWhisper = body.viaWhisper === true;
+  // A button on the Twitch panel (runPanelCommand): like a whispered command,
+  // it never reaches chat, so what's about chat messages skips it.
+  const viaPanel = Array.isArray(body.panelReplies);
+  const notInChat = viaWhisper || viaPanel;
 
   // Chatterino / 7TV append an invisible character (U+E0000) to get past
   // Twitch's duplicate-message check, and some clients add zero-width
@@ -542,33 +547,33 @@ async function handleNotification(body: any): Promise<Response | void> {
 
   // Whispered commands run in the channel the viewer last chatted in
   // (whisper_inbox.ts); the bot's whisper subscription is (re)made lazily.
-  if (!viaWhisper) {
+  if (!notInChat) {
     defer(noteViewerChannel(chatterId, broadcasterId));
     noteChatMessage(broadcasterId); // chat pace for auto bot replies (chat_pace.ts)
   }
   defer(ensureWhisperInboxSubscription().catch(() => false));
 
-  // A whispered command never reaches chat, so the spam filters below skip it.
+  // A whispered command or panel button never reaches chat, so the spam filters below skip it.
 
   // Auto-ban "ai viewers" spam (see autoban.ts). Runs before the
   // offline-quiet gate below so spammers are banned even when the stream
   // is offline; the announcement itself stays quiet while offline. Off by
   // default per channel (!autoban on). Mods/broadcaster are exempt.
   if (
-    !viaWhisper && await maybeAutoBan(chatMessage, display, chatter, chatterId, broadcasterId, isModerator, Number(connection.is_live) === 1, baseUrl)
+    !notInChat && await maybeAutoBan(chatMessage, display, chatter, chatterId, broadcasterId, isModerator, Number(connection.is_live) === 1, baseUrl)
   ) return new Response("OK");
 
   // Spam filters (automod.ts): links, caps, symbol walls, emote floods,
   // repetition, very long messages — delete/warn, then timeouts on a strike
   // ladder. Off by default (!automod on); mods, VIPs and ignored users exempt.
   if (
-    !viaWhisper && await maybeAutoMod(modEvent, display, chatter, chatterId, broadcasterId, isModerator, Number(connection.is_live) === 1)
+    !notInChat && await maybeAutoMod(modEvent, display, chatter, chatterId, broadcasterId, isModerator, Number(connection.is_live) === 1)
   ) return new Response("OK");
 
   // Hate-raid shield (stream_guard.ts): many new accounts posting the same
   // thing at once get banned and Shield Mode goes on. Off by default.
   if (
-    !viaWhisper && await maybeHateRaid(modEvent, display, chatter, chatterId, broadcasterId, isModerator, Number(connection.is_live) === 1)
+    !notInChat && await maybeHateRaid(modEvent, display, chatter, chatterId, broadcasterId, isModerator, Number(connection.is_live) === 1)
   ) return new Response("OK");
 
   // A mod put this viewer on the ignore list (!ignore @user, command_ignore.ts):
@@ -579,9 +584,9 @@ async function handleNotification(body: any): Promise<Response | void> {
 
   // What chat is talking about, for the @-mention babushka (chat_context.ts).
   // After moderation, so spam and ignored viewers never become her context.
-  if (!viaWhisper) noteChatLine(broadcasterId, chatter, display, chatMessage);
+  if (!notInChat) noteChatLine(broadcasterId, chatter, display, chatMessage);
   // Who's around, for puff puff pass (pass_pipe.ts); commands count too.
-  if (!viaWhisper) noteActiveChatter(broadcasterId, chatter, display);
+  if (!notInChat) noteActiveChatter(broadcasterId, chatter, display);
 
   // Stay quiet in chat while the channel is offline — but let mod+ (the
   // broadcaster, lead moderators and moderators; see hasModeratorBadge in
@@ -612,7 +617,7 @@ async function handleNotification(body: any): Promise<Response | void> {
     if (!live) {
       if (viaWhisper) await whisperOffline(chatterId, broadcasterId);
       // Once ever per viewer: keep playing off stream in Wake in Verrowen (offstream.ts).
-      if (chatMessage.trim().startsWith("!")) await maybeOffstreamInvite(chatterId, chatter, broadcasterId);
+      if (!viaPanel && chatMessage.trim().startsWith("!")) await maybeOffstreamInvite(chatterId, chatter, broadcasterId);
       return new Response("OK");
     }
   }
@@ -625,7 +630,10 @@ async function handleNotification(body: any): Promise<Response | void> {
   // addressed to this chatter instead.
   if (chatMessage.trim().startsWith("!")) {
     setReplyInitiator({ userId: chatterId, login: chatter, display, broadcasterId, command: chatMessage.trim().split(/\s+/)[0].toLowerCase() });
+    if (viaPanel) collectPanelReplies(body.panelReplies);
     if (viaWhisper) setWhisperReplies("all");
+    // A duel from the panel always answers in chat: the opponent never saw it typed.
+    else if (viaPanel && /^!dndduel\b/i.test(chatMessage)) setWhisperReplies(false);
     else {
       const w = await wantsWhisperReplies(broadcasterId, chatterId);
       setWhisperReplies(w.on, { intro: w.intro });
@@ -821,7 +829,7 @@ async function handleNotification(body: any): Promise<Response | void> {
   // reminder instead of any other plain-chat reply (first_chatter.ts).
   try {
     if (
-      !viaWhisper &&
+      !notInChat &&
       await maybeRemindFirstChatter({
         chatMessage, messageType: String(body.event?.message_type ?? ""), chatter, display, broadcasterId, isModerator,
         enabled: () => isCommandGroupEnabled(broadcasterId, "firstchat"),
@@ -995,6 +1003,36 @@ async function reportFailure(e: unknown) {
  * becoming an unhandled rejection that would stop the process. */
 function runInBackground(work: () => Promise<unknown>) {
   runRequestScope(work).catch(reportFailure);
+}
+
+/** Runs a button press from the Twitch panel (extension.ts) as if that viewer
+ * had typed the command, and returns what the bot said. Answers as soon as the
+ * command is done; its deferred bookkeeping finishes in the background. */
+function runPanelCommand(cmd: PanelCommand): Promise<string[]> {
+  const replies: string[] = [];
+  return new Promise((resolve, reject) => {
+    runInBackground(async () => {
+      try {
+        await handleNotification({
+          subscription: { type: "channel.chat.message" },
+          panelReplies: replies,
+          event: {
+            broadcaster_user_id: cmd.broadcasterId,
+            chatter_user_id: cmd.userId,
+            chatter_user_login: cmd.login,
+            chatter_user_name: cmd.display,
+            message_id: `panel:${crypto.randomUUID()}`,
+            message: { text: cmd.text, fragments: [{ type: "text", text: cmd.text }] },
+            badges: cmd.isModerator ? [{ set_id: "moderator" }] : [],
+          },
+        });
+        resolve(replies);
+      } catch (e) {
+        reject(e);
+        throw e; // reported by runInBackground
+      }
+    });
+  });
 }
 
 // Switches whose words other chat bots (Nightbot, StreamElements…) commonly

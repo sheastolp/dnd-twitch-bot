@@ -1033,3 +1033,65 @@ export function adventureCharNote(a: AdventureSheet): string {
   if (a.worn.length) parts.push(`⚔️ ${a.worn.map((w) => w.replace(/^\S+ /, "").replace(/ \(.*\)$/, "")).join(", ")}`);
   return parts.length ? ` | ${parts.join(" | ")}` : "";
 }
+
+// ── On the Twitch panel (extension_play.ts) ──
+
+/** Where a viewer's adventure stands, for the extension's Adventure tab.
+ * Looking resolves nothing: a due chapter waits for the cron or chat. */
+export async function adventurePanel(broadcasterId: string, username: string) {
+  const now = Date.now();
+  const [own, membership, timings] = await Promise.all([
+    getAdventure(broadcasterId, username),
+    getMembership(broadcasterId, username),
+    adventureTimings(broadcasterId),
+  ]);
+  const theirs = membership ? await getAdventure(broadcasterId, membership.leader) : null;
+  const riding = !!theirs && theirs.finished_at === 0;
+  const s = riding ? theirs : own && own.finished_at === 0 ? own : null;
+  const base = { chapters: CHAPTERS, chapterMs: timings.chapterMs };
+  if (!s) {
+    const last = own
+      ? {
+        quest: QUESTS[parsePlan(own.plan).quest].title,
+        outcome: own.outcome,
+        chapter: own.chapter,
+        xp: own.total_xp,
+        gold: own.total_copper > 0 ? formatCoins(own.total_copper) : null,
+      }
+      : null;
+    return { ...base, running: null, restMs: own ? Math.max(0, own.finished_at + timings.restMs - now) : 0, last };
+  }
+  const plan = parsePlan(s.plan);
+  const quest = QUESTS[plan.quest];
+  const scene = sceneAt(plan, s.chapter);
+  const party = await loadParty(broadcasterId, s.username, s.display_name);
+  return {
+    ...base,
+    restMs: 0,
+    last: null,
+    running: {
+      quest: quest.title,
+      chapter: Math.min(s.chapter + 1, CHAPTERS),
+      hearts: Math.max(0, s.grit),
+      maxHearts: s.max_grit,
+      passed: s.successes,
+      xp: s.total_xp,
+      gold: s.total_copper > 0 ? formatCoins(s.total_copper) : null,
+      nextInMs: Math.max(0, s.next_at - now),
+      hunt: s.hunt === 1,
+      leader: riding ? s.display_name : null,
+      party: party.length > 1 ? party.map((p) => p.name) : [],
+      scene: scene.title,
+      setup: fill(scene.setup, quest, s.display_name),
+      pick: s.pick,
+      options: scene.options.map((o, i) => {
+        const by = party.length ? chooseRoller(party, scene, i + 1).member : null;
+        return {
+          label: fill(o.label, quest, by?.name ?? s.display_name),
+          check: by ? `${realAbility(by.hero, o.ability)} ${signed(checkBonus(by.hero, o.ability, by.kit))}` : o.ability,
+          by: party.length > 1 && by ? by.name : null,
+        };
+      }),
+    },
+  };
+}
