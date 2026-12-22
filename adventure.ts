@@ -91,6 +91,9 @@ import {
   getPack,
   removeFromPack,
   setEquipped,
+  clearPicks,
+  getPicks,
+  setPick,
   type AdventureSession,
   claimAdventureChapter,
   countRunningAdventures,
@@ -220,10 +223,10 @@ async function loadHero(username: string, broadcasterId: string): Promise<Charac
 /** The worn items. */
 export const equippedOf = (pack: Carried[]) => pack.filter((c) => c.equipped).map((c) => c.item);
 
-/** Wears the best item in each slot; returns the items newly put on. */
+/** Wears what the player chose in each slot, else the best item; returns the items newly put on. */
 export async function autoEquip(broadcasterId: string, username: string): Promise<Item[]> {
-  const pack = await getPack(broadcasterId, username);
-  const kit = bestKit(pack);
+  const [pack, picks] = await Promise.all([getPack(broadcasterId, username), getPicks(broadcasterId, username)]);
+  const kit = bestKit(pack, picks);
   const changed = pack.some((c) => c.equipped !== kit.has(c.key));
   if (changed) await setEquipped(broadcasterId, username, kit);
   return pack.filter((c) => kit.has(c.key) && !c.equipped).map((c) => c.item);
@@ -235,7 +238,7 @@ export async function autoEquip(broadcasterId: string, username: string): Promis
 export async function takeItem(broadcasterId: string, username: string, item: Item): Promise<string> {
   const pack = await getPack(broadcasterId, username);
   const incoming: Carried = { key: Number.MAX_SAFE_INTEGER, item, equipped: false };
-  const overflow = packOverflow(pack, incoming);
+  const overflow = packOverflow(pack, incoming, await getPicks(broadcasterId, username));
   const found = `🎁 ${RARITY_ICON[item.rarity]} ${item.name}`;
   if (overflow === incoming) return `${found} left behind (pack full).`;
   if (overflow) await removeFromPack(broadcasterId, username, overflow.key);
@@ -245,11 +248,16 @@ export async function takeItem(broadcasterId: string, username: string, item: It
   return `${found}${on}${overflow ? ` Dropped ${overflow.item.name}.` : ""}`;
 }
 
-/** A carried item by inventory number, or by name — preferring one that isn't worn. */
+/** A carried item by inventory number, by "=key" (the Twitch panel), or by name — preferring one that isn't worn. */
 export function pickCarried(order: Carried[], query: string): Carried | undefined {
+  const own = query.trim().match(/^=(\d+)$/);
+  if (own) return order.find((x) => x.key === Number(own[1]));
   if (/^\s*\d+\s*$/.test(query)) return findItem(order, query, (x) => x.item.name);
   return findItem(order.filter((x) => !x.equipped), query, (x) => x.item.name) ?? findItem(order, query, (x) => x.item.name);
 }
+
+/** How a query is quoted back ("=12" is the panel's, not something they typed). */
+const itemQuery = (query: string) => (query.startsWith("=") ? "that any more" : `"${query}"`);
 
 /** The pack in the order !adventure inv numbers it: worn (weapon, armor, trinket), then the rest, oldest first. */
 export function inventoryOrder(pack: Carried[]): Carried[] {
@@ -528,7 +536,7 @@ export function menuText(t: { chapterMs: number; restMs: number }): [string, str
   const rest = t.restMs > 0 ? `, then ${waitText(t.restMs)} rest` : "";
   return [
     `!adventure start — ${CHAPTERS} chapters, each resolves after ${waitText(t.chapterMs)} (≈${waitText(t.chapterMs * CHAPTERS)}${rest}) · status · 1 / 2 — pick or switch the next approach until it resolves · stop`,
-    `Party up: !adventure invite @name · join · leave (up to ${PARTY_MAX}) · Monsters: hunt on|off (a fight on the road each chapter) · autohunt [20m] · Gear: shop · buy # · sell # · drop # · inv · Mods: set`,
+    `Party up: !adventure invite @name · join · leave (up to ${PARTY_MAX}) · Monsters: hunt on|off (a fight on the road each chapter) · autohunt [20m] · Gear: shop · buy # · sell # · drop # · inv · wear # · remove # · Mods: set`,
   ];
 }
 
@@ -552,6 +560,8 @@ export async function handleAdventureCommand(
   if (arg === "buy") return await buyItem(rest, user, display, broadcasterId), true;
   if (arg === "sell") return await sellItem(rest, user, display, broadcasterId), true;
   if (arg === "drop") return await dropItem(rest, user, display, broadcasterId), true;
+  if (["wear", "equip", "select", "use"].includes(arg)) return await wearItem(rest, user, display, broadcasterId), true;
+  if (["remove", "unequip", "takeoff"].includes(arg)) return await takeOffItem(rest, user, display, broadcasterId), true;
   if (["inv", "inventory", "bag", "pack", "gear", "kit"].includes(arg)) return await showInventory(user, display, broadcasterId), true;
   if (arg === "set" || arg === "settings") return await adventureSettings(rest, display, broadcasterId, isModerator), true;
   if (arg === "autohunt") {
@@ -900,9 +910,10 @@ async function buyItem(query: string, user: string, display: string, broadcaster
     return;
   }
   const { items } = shopStock(broadcasterId);
-  const item = findItem(items, query, (i) => i.name);
+  const byId = query.match(/^=(\w+)$/)?.[1];
+  const item = byId ? items.find((i) => i.id === byId) : findItem(items, query, (i) => i.name);
   if (!item) {
-    await say(query ? `the shop has nothing called "${query}" — !adventure shop shows what's for sale.` : "buy what? !adventure buy <#> — see !adventure shop.");
+    await say(byId ? "the shop has restocked and that's gone — have a look at what's in now." : query ? `the shop has nothing called "${query}" — !adventure shop shows what's for sale.` : "buy what? !adventure buy <#> — see !adventure shop.");
     return;
   }
   const pack = await getPack(broadcasterId, user);
@@ -919,7 +930,7 @@ async function buyItem(query: string, user: string, display: string, broadcaster
   await addToPack(broadcasterId, user, item.id);
   const worn = await autoEquip(broadcasterId, user);
   const left = (await getBalance(broadcasterId, user))?.balance ?? 0;
-  const on = worn.includes(item) ? "equipped!" : `into the pack (your ${SLOT_ICON[item.slot]} is better).`;
+  const on = worn.includes(item) ? "equipped!" : `into the pack, not worn (!adventure wear ${item.name} to put it on).`;
   await say(`🛒 bought ${itemText(item)} for ${formatCoins(price)} — ${on} (${formatCoins(left)} left)`);
 }
 
@@ -937,7 +948,7 @@ async function sellItem(query: string, user: string, display: string, broadcaste
   const order = inventoryOrder(await getPack(broadcasterId, user));
   const c = pickCarried(order, query);
   if (!c) {
-    await say(query ? `you aren't carrying "${query}" — !adventure inv shows your gear.` : "sell what? !adventure sell <#> — see !adventure inv.");
+    await say(query ? `you aren't carrying ${itemQuery(query)} — !adventure inv shows your gear.` : "sell what? !adventure sell <#> — see !adventure inv.");
     return;
   }
   if (!(await removeFromPack(broadcasterId, user, c.key))) return;
@@ -953,12 +964,54 @@ export async function dropItem(query: string, user: string, display: string, bro
   const order = inventoryOrder(await getPack(broadcasterId, user));
   const c = pickCarried(order, query);
   if (!c) {
-    await say(query ? `you aren't carrying "${query}" — !adventure inv shows your gear.` : "drop what? !adventure drop <#> — see !adventure inv.");
+    await say(query ? `you aren't carrying ${itemQuery(query)} — !adventure inv shows your gear.` : "drop what? !adventure drop <#> — see !adventure inv.");
     return;
   }
   if (!(await removeFromPack(broadcasterId, user, c.key))) return;
   const worn = await autoEquip(broadcasterId, user);
   await say(`the ${c.item.name} is left behind on the road.${worn.length ? ` Now wearing ${worn.map((i) => i.name).join(", ")}.` : ""}`);
+}
+
+/** !adventure wear <#|name|best>: puts an item on and keeps it on, whatever
+ * else turns up; "best" goes back to choosing automatically. */
+async function wearItem(query: string, user: string, display: string, broadcasterId: string) {
+  const say = (text: string) => sendChatMessages(`@${display} ${text}`, broadcasterId, { ai: false });
+  if (/^(best|auto)$/i.test(query)) {
+    await clearPicks(broadcasterId, user);
+    await autoEquip(broadcasterId, user);
+    const worn = equippedOf(await getPack(broadcasterId, user));
+    await say(`your hero wears the best gear in the pack again${worn.length ? `: ${worn.map((i) => i.name).join(", ")}` : ""}.`);
+    return;
+  }
+  const c = pickCarried(inventoryOrder(await getPack(broadcasterId, user)), query);
+  if (!c) {
+    await say(query ? `you aren't carrying ${itemQuery(query)} — !adventure inv shows your gear.` : "wear what? !adventure wear <#> — see !adventure inv. (!adventure wear best picks for you.)");
+    return;
+  }
+  await setPick(broadcasterId, user, c.item.slot, c.key);
+  await autoEquip(broadcasterId, user);
+  await say(`${SLOT_ICON[c.item.slot]} now wearing ${itemText(c.item)}, and keeping it on. !adventure wear best goes back to automatic.`);
+}
+
+/** !adventure remove <#|name>: takes a worn item off (it stays in the pack)
+ * and leaves that slot empty. */
+async function takeOffItem(query: string, user: string, display: string, broadcasterId: string) {
+  const say = (text: string) => sendChatMessages(`@${display} ${text}`, broadcasterId, { ai: false });
+  const order = inventoryOrder(await getPack(broadcasterId, user));
+  const c = /^[=\d]/.test(query) ? pickCarried(order, query) : findItem(order.filter((x) => x.equipped), query, (x) => x.item.name);
+  if (!c || !c.equipped) {
+    await say(
+      c
+        ? `you aren't wearing the ${c.item.name}. To get rid of it: !adventure sell or !adventure drop.`
+        : query
+        ? `you aren't wearing ${itemQuery(query)} — !adventure inv shows your gear.`
+        : "take off what? !adventure remove <#> — see !adventure inv.",
+    );
+    return;
+  }
+  await setPick(broadcasterId, user, c.item.slot, 0);
+  await autoEquip(broadcasterId, user);
+  await say(`you take off the ${c.item.name}; it's in your pack. !adventure wear <#> puts something on, !adventure wear best picks for you.`);
 }
 
 export { buyItem as buyAdventureItem, sellItem as sellAdventureItem };
@@ -980,7 +1033,7 @@ async function showInventory(user: string, display: string, broadcasterId: strin
   const packed = order.slice(worn.length).map((c, i) => `${worn.length + i + 1}. ${c.item.name} (${bonusText(c.item)})`).join(" · ");
   const hearts = kitHearts(worn.map((c) => c.item));
   await sendChatMessages(
-    `@${display} 🎒 Worn: ${wornText}${hearts ? ` (+${hearts}❤️ per adventure)` : ""} | Pack ${order.length}/${PACK_SIZE}: ${packed || "nothing else"} — !adventure sell <#>.${sheetNote}`,
+    `@${display} 🎒 Worn: ${wornText}${hearts ? ` (+${hearts}❤️ per adventure)` : ""} | Pack ${order.length}/${PACK_SIZE}: ${packed || "nothing else"} — !adventure wear / remove / sell / drop <#>.${sheetNote}`,
     broadcasterId,
     { ai: false, summary: `@${display} 🎒 ${order.length}/${PACK_SIZE} items, wearing ${worn.map((c) => c.item.name).join(", ")}.` },
   );
@@ -1092,6 +1145,33 @@ export async function adventurePanel(broadcasterId: string, username: string) {
           by: party.length > 1 && by ? by.name : null,
         };
       }),
+    },
+  };
+}
+
+/** The hero's gear and the shop, for the extension's inventory and shop. */
+export async function gearPanel(broadcasterId: string, username: string) {
+  const [pack, picks, coinOn, canSell, balance] = await Promise.all([
+    getPack(broadcasterId, username),
+    getPicks(broadcasterId, username),
+    isPointsEnabled(broadcasterId),
+    canEarnGold(broadcasterId),
+    getBalance(broadcasterId, username),
+  ]);
+  const { items, restockInMs } = shopStock(broadcasterId);
+  const purse = coinOn ? balance?.balance ?? 0 : 0;
+  const about = (i: Item) => ({ name: i.name, slot: i.slot, rarity: i.rarity, bonus: bonusText(i) });
+  return {
+    size: PACK_SIZE,
+    items: inventoryOrder(pack).map((c) => ({ key: c.key, ...about(c.item), worn: c.equipped, sell: canSell ? formatCoins(sellPrice(c.item)) : null })),
+    /** The player chose some of it themselves (so "wear the best" does something). */
+    chosen: Object.keys(picks).length > 0,
+    shop: {
+      open: coinOn,
+      purse: formatCoins(purse),
+      restockInMs,
+      full: pack.length >= PACK_SIZE,
+      items: items.map((i) => ({ id: i.id, ...about(i), price: formatCoins(PRICE[i.rarity]), afford: purse >= PRICE[i.rarity] })),
     },
   };
 }

@@ -4,7 +4,7 @@
 //
 //   GET  /ext/state    Authorization: Bearer <extension JWT>
 //   POST /ext/action   same; a button on the panel's Adventure tab, as JSON
-//                      { action, minutes?, target?, classic? } (extension_play.ts)
+//                      { action, minutes?, target?, classic?, item? } (extension_play.ts)
 //
 // The JWT is verified with the extension's shared secret (TWITCH_EXT_SECRET,
 // base64, from the Developer Console → Extension → Settings → Extension

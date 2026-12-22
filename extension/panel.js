@@ -1,5 +1,6 @@
-// GuildScribe panel: "My Hero" (the viewer's own sheet, purse and party),
-// "Adventure" (buttons for !adventure, !autohunt and !dndduel; hidden when the
+// GuildScribe panel: "My Hero" (the viewer's own sheet, inventory, purse and
+// party), "Adventure" (buttons for !adventure, its inventory and shop,
+// !autohunt and !dndduel; hidden when the
 // channel has all of them switched off),
 // "Guild" (raid boss, fights under way, giveaway, leaderboards) and
 // "Delve" (The Endless Delve as it stands on stream; hidden when the
@@ -12,6 +13,7 @@
   var busy = false; // an action is on its way
   var armed = null; // a "sure?" button waiting for its second press
   var armTimer = null;
+  var selected = 0; // the inventory item whose buttons are showing
   var target = ""; // what's typed in the duel box, kept across redraws
   var $ = function (id) { return document.getElementById(id); };
 
@@ -19,7 +21,13 @@
     var v = s.viewer || {};
     if (!v.shared) return R.shareCta();
     if (!v.character) return R.noHero(v) + (v.party ? R.party(v.party) : "");
-    return R.hero(v);
+    return R.hero(v, s.play && s.play.adventure && v.play ? R.inventory(v.play.gear, ui(s)) : "");
+  }
+
+  /** What the button sections need to know. */
+  function ui(s) {
+    var staff = s.role === "broadcaster" || s.role === "moderator";
+    return { closed: !s.channel.live && !staff, busy: busy, armed: armed, selected: selected, target: target };
   }
 
   function playTab(s) {
@@ -27,8 +35,7 @@
     if (!v.shared) return R.shareCta();
     if (!v.character) return R.noHero(v);
     if (!v.play) return '<div class="cta muted">Looking for your hero…</div>';
-    var staff = s.role === "broadcaster" || s.role === "moderator";
-    return R.play(s.play, v.play, { closed: !s.channel.live && !staff, busy: busy, armed: armed, target: target });
+    return R.play(s.play, v.play, ui(s));
   }
 
   function guildTab(s) {
@@ -76,9 +83,9 @@
   function act(btn) {
     if (busy) return;
     var name = btn.dataset.act;
-    if (btn.hasAttribute("data-sure") && armed !== name) {
+    if (btn.hasAttribute("data-sure") && armed !== btn.id) {
       disarm();
-      armed = name;
+      armed = btn.id;
       armTimer = setTimeout(function () { armed = null; render(); }, 4000);
       render();
       return;
@@ -86,6 +93,7 @@
     disarm();
     var body = { action: name };
     if (btn.dataset.minutes) body.minutes = Number(btn.dataset.minutes);
+    if (btn.dataset.item) body.item = name === "shop-buy" ? btn.dataset.item : Number(btn.dataset.item);
     if (name === "duel-challenge") {
       body.target = target.trim();
       body.classic = btn.dataset.classic === "1";
@@ -112,6 +120,14 @@
     render();
   });
   $("body").addEventListener("click", function (e) {
+    var pick = e.target.closest("button[data-select]");
+    if (pick) {
+      var key = Number(pick.dataset.select);
+      selected = selected === key ? 0 : key;
+      disarm();
+      render();
+      return;
+    }
     if (e.target.closest("[data-action=share]")) GS.requestShare();
     var b = e.target.closest("button[data-act]");
     if (b) act(b);

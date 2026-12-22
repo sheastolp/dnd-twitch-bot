@@ -132,10 +132,20 @@ export interface Carried {
 /** Better first; on a tie the item carried longer (lower key) wins. */
 const better = (a: Carried, b: Carried) => itemValue(b.item) - itemValue(a.item) || a.key - b.key;
 
-/** The keys to equip: the best item in each slot. */
-export function bestKit(pack: Carried[]): Set<number> {
+/** What the player chose to wear (!adventure wear / remove): an item's key per
+ * slot, 0 for deliberately nothing. A slot without a choice wears the best item. */
+export type Picks = Partial<Record<Slot, number>>;
+
+/** The keys to equip: the player's choice in each slot (while they still carry
+ * it), otherwise the best item. */
+export function bestKit(pack: Carried[], picks: Picks = {}): Set<number> {
   const out = new Set<number>();
   for (const slot of SLOTS) {
+    if (picks[slot] === 0) continue;
+    if (pack.some((c) => c.key === picks[slot] && c.item.slot === slot)) {
+      out.add(picks[slot]!);
+      continue;
+    }
     const best = pack.filter((c) => c.item.slot === slot).sort(better)[0];
     if (best) out.add(best.key);
   }
@@ -159,10 +169,10 @@ export const kitHearts = (equipped: Item[]) => equipped.reduce((n, i) => n + (i.
 /** What a full pack leaves behind when `incoming` is picked up: the worst
  * item not worn (after re-equipping with the new one counted), or the new one
  * itself if it's the worst. Null while there's room. */
-export function packOverflow(pack: Carried[], incoming: Carried): Carried | null {
+export function packOverflow(pack: Carried[], incoming: Carried, picks: Picks = {}): Carried | null {
   if (pack.length < PACK_SIZE) return null;
   const all = [...pack, incoming];
-  const kit = bestKit(all);
+  const kit = bestKit(all, picks);
   return all.filter((c) => !kit.has(c.key)).sort(better).at(-1) ?? null;
 }
 

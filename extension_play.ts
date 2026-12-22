@@ -1,5 +1,5 @@
 // The Twitch Extension's Adventure tab (extension/panel.js): what the viewer's
-// hero is up to — adventure, autohunt, duels — and the buttons that change it.
+// hero is up to — adventure, gear, autohunt, duels — and the buttons that change it.
 //
 // A button never carries command text: the panel names one of the actions
 // below and this file turns it into the !command it stands for, which main.ts
@@ -9,7 +9,8 @@
 
 import { sqlite } from "./sqlite.ts";
 import { getCommandGroupToggles, getDuel, isChannelEnabled } from "./db.ts";
-import { adventurePanel } from "./adventure.ts";
+import { adventurePanel, gearPanel } from "./adventure.ts";
+import { itemById } from "./adventure_items.ts";
 import { getAutohuntSession } from "./autohunt_db.ts";
 import { huntWaitMs } from "./huntcooldown.ts";
 import { DUEL_ACCEPT_TIMEOUT_MS, isDuelIdle } from "./combat_shared.ts";
@@ -27,6 +28,7 @@ const FIXED: Record<string, string> = {
   "adventure-stop": "!adventure stop", // a party member just leaves the party
   "adventure-hunt-on": "!adventure hunt on",
   "adventure-hunt-off": "!adventure hunt off",
+  "gear-best": "!adventure wear best",
   "autohunt-stop": "!autohunt stop",
   "duel-monster": "!dndduel",
   "duel-accept": "!dndduel accept",
@@ -35,10 +37,21 @@ const FIXED: Record<string, string> = {
   "duel-end": "!dndduel end",
 };
 
+/** Actions on one carried item, named by its key in the pack. */
+const ON_ITEM: Record<string, string> = { "gear-wear": "wear", "gear-remove": "remove", "gear-sell": "sell", "gear-drop": "drop" };
+
 /** The !command a panel button stands for, or what's wrong with the request. */
 export function panelCommand(body: any): { command: string } | { error: string } {
   const action = String(body?.action ?? "");
   if (Object.hasOwn(FIXED, action)) return { command: FIXED[action] };
+  if (Object.hasOwn(ON_ITEM, action)) {
+    const key = body?.item;
+    return Number.isSafeInteger(key) && key > 0 ? { command: `!adventure ${ON_ITEM[action]} =${key}` } : { error: "Pick an item first." };
+  }
+  if (action === "shop-buy") {
+    const item = itemById(String(body?.item ?? ""));
+    return item ? { command: `!adventure buy =${item.id}` } : { error: "The shop doesn't know that item." };
+  }
   if (action === "autohunt-start") {
     const minutes = Number(body?.minutes);
     return TRIPS.has(minutes) ? { command: `!autohunt ${minutes}m` } : { error: "Pick one of the trip lengths." };
@@ -61,8 +74,9 @@ export async function loadPlayFeatures(channelId: string) {
 /** What this viewer's hero is doing. Read-only: nothing is resolved by looking. */
 export async function loadPlay(channelId: string, login: string) {
   const now = Date.now();
-  const [adventure, hunt, huntWait, duel, challenges] = await Promise.all([
+  const [adventure, gear, hunt, huntWait, duel, challenges] = await Promise.all([
     adventurePanel(channelId, login),
+    gearPanel(channelId, login),
     getAutohuntSession(channelId, login),
     huntWaitMs(channelId, login, now),
     getDuel(channelId),
@@ -88,6 +102,7 @@ export async function loadPlay(channelId: string, login: string) {
 
   return {
     adventure,
+    gear,
     autohunt: hunt
       ? {
         bouts: hunt.bouts,

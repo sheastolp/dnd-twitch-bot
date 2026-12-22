@@ -63,7 +63,8 @@
       '<p class="muted small">Then hunt with <code>!hunt</code>, join a party with <code>!party</code>, and check your sheet with <code>!char</code>.</p></div>';
   };
 
-  R.hero = function (v) {
+  /** inventory: the adventure gear section, when the panel wants it here. */
+  R.hero = function (v, inventory) {
     var c = v.character;
     var xpLabel = c.xpNext ? c.xp + " / " + c.xpNext + " XP" : c.xp + " XP · max level";
     var scores = ["STR", "DEX", "CON", "INT", "WIS", "CHA"].map(function (k) {
@@ -78,6 +79,7 @@
       (v.gold ? '<span class="chip">Purse <b>' + esc(v.gold.text) + "</b>" + (v.gold.rank ? " · #" + v.gold.rank : "") + "</span>" : "") +
       "</div>" + '<div class="scores">' + scores + "</div>";
     var out = '<section class="sec">' + body + "</section>";
+    out += inventory || "";
     if (v.party) out += R.party(v.party);
     var gear = (c.items || []).concat(c.spells || []);
     if (gear.length) {
@@ -215,11 +217,11 @@
   }
   function within(ms) { return ms > 0 ? "in " + wait(ms) : "any moment"; }
 
-  /** An action button. o: id, cls, sure (asks for a second press), data (extra attributes), off, pressed. */
+  /** An action button. o: id (its own when several share an action), cls, sure (asks for a second press), data (extra attributes), off, pressed. */
   function actBtn(ui, act, label, o) {
     o = o || {};
     var id = o.id || act;
-    var asking = o.sure && ui.armed === act;
+    var asking = o.sure && ui.armed === id;
     return '<button type="button" class="btn ' + (o.cls || "") + (asking ? " asking" : "") + '" id="' + id + '" data-act="' + act + '"' + (o.sure ? " data-sure" : "") + (o.data || "") +
       (o.pressed != null ? ' aria-pressed="' + o.pressed + '"' : "") + (ui.busy || ui.closed || o.off ? " disabled" : "") + ">" +
       (asking ? "Sure? Press again" : label) + "</button>";
@@ -253,6 +255,36 @@
       (r.leader ? "" : actBtn(ui, r.hunt ? "adventure-hunt-off" : "adventure-hunt-on", "Road monsters: " + (r.hunt ? "on" : "off"), { id: "adventure-hunt", cls: "plain" })) +
       actBtn(ui, "adventure-stop", r.leader ? "Leave party" : "Head home", { cls: "plain", sure: true }));
     return sec("Adventure", body, "Chapter " + r.chapter + " of " + a.chapters);
+  };
+
+  var SLOTS = { weapon: "⚔️", armor: "🛡️", trinket: "💍" };
+  function itemLine(i) {
+    return '<span class="slot" role="img" aria-label="' + esc(i.slot) + '">' + (SLOTS[i.slot] || "") + '</span><span class="who"><b class="r-' + esc(i.rarity) + '">' + esc(i.name) +
+      '</b> <span class="small muted">' + esc(i.bonus) + "</span></span>";
+  }
+
+  /** The hero's adventure gear: press an item to select it, then wear, take off, sell or drop it. */
+  R.inventory = function (g, ui) {
+    if (!g.items.length) return sec("Inventory", '<div class="empty">Nothing yet. Adventures turn up gear, and the shop sells it.</div>', "0 / " + g.size);
+    var rows = g.items.map(function (i) {
+      var on = ui.selected === i.key;
+      var data = ' data-item="' + i.key + '"';
+      return '<div class="item' + (on ? " on" : "") + '"><button type="button" class="itembtn" id="item-' + i.key + '" data-select="' + i.key + '" aria-expanded="' + on + '">' +
+        itemLine(i) + (i.worn ? '<span class="worn">worn</span>' : "") + "</button>" +
+        (on ? acts(
+          (i.worn ? actBtn(ui, "gear-remove", "Take off", { data: data }) : actBtn(ui, "gear-wear", "Wear", { data: data })) +
+          (i.sell ? actBtn(ui, "gear-sell", "Sell · " + esc(i.sell), { cls: "plain", sure: true, data: data }) : "") +
+          actBtn(ui, "gear-drop", "Drop", { cls: "plain", sure: true, data: data })) : "") + "</div>";
+    }).join("");
+    return sec("Inventory", (ui.selected ? "" : '<div class="small muted">Press an item to wear it, take it off, sell or drop it.</div>') + rows +
+      (g.chosen ? acts(actBtn(ui, "gear-best", "Wear my best gear", { cls: "plain" })) : ""), g.items.length + " / " + g.size);
+  };
+
+  R.shop = function (s, ui) {
+    if (!s.open) return sec("Shop", '<div class="empty">Closed: coin is off in this channel.</div>');
+    return sec("Shop", s.items.map(function (i) {
+      return '<div class="item ware">' + itemLine(i) + actBtn(ui, "shop-buy", esc(i.price), { id: "buy-" + i.id, cls: "buy", off: !i.afford || s.full, data: ' data-item="' + esc(i.id) + '" aria-label="Buy ' + esc(i.name) + " for " + esc(i.price) + '"' }) + "</div>";
+    }).join("") + '<div class="small muted">' + (s.full ? "Your pack is full. Sell or drop something first. " : "") + "New wares " + within(s.restockInMs) + ".</div>", "Purse " + s.purse);
   };
 
   var TRIPS = [[15, "15 min"], [30, "30 min"], [60, "1 h"], [120, "2 h"]];
@@ -293,10 +325,10 @@
     return out ? sec("Duel", out) : "";
   };
 
-  /** f: which features the channel has on; p: what the viewer's hero is doing; ui: closed, busy, armed, target. */
+  /** f: which features the channel has on; p: what the viewer's hero is doing; ui: closed, busy, armed, selected, target. */
   R.play = function (f, p, ui) {
     return (ui.closed ? '<div class="sec small"><b>The stream is offline.</b> These buttons work again when it\'s live.</div>' : "") +
-      (f.adventure ? R.adventure(p.adventure, ui) : "") +
+      (f.adventure ? R.adventure(p.adventure, ui) + R.inventory(p.gear, ui) + R.shop(p.gear.shop, ui) : "") +
       (f.autohunt ? R.autohunt(p.autohunt, p.huntWaitMs, ui) : "") +
       R.duel(f, p.duel, p.huntWaitMs, ui);
   };
@@ -394,6 +426,7 @@
     if (kind === "idle" || kind === "duel") {
       var i = demoState("1");
       i.viewer.play = {
+        gear: { size: 8, items: [], chosen: false, shop: i.viewer.play.gear.shop },
         adventure: { chapters: 5, chapterMs: 180000, running: null, restMs: kind === "idle" ? 0 : 240000, last: { quest: "The Drowned Bell", outcome: "won", chapter: 5, xp: 240, gold: "1 gp 2 sp" } },
         autohunt: null, huntWaitMs: kind === "idle" ? 0 : 90000,
         duel: kind === "idle" ? { incoming: null, outgoing: { to: "Pipkin", classic: false }, active: null }
@@ -417,6 +450,21 @@
           { name: "Sister_Ivy", you: false, level: 3, cls: "cleric", hp: 9, hpMax: 24 },
         ] },
         play: {
+          gear: {
+            size: 8, chosen: true,
+            items: [
+              { key: 1, name: "Dwarven Warhammer", slot: "weapon", rarity: "uncommon", bonus: "+2 ATK", worn: true, sell: "5 sp" },
+              { key: 2, name: "Padded Jerkin", slot: "armor", rarity: "common", bonus: "+1 CON", worn: true, sell: "12 cp" },
+              { key: 3, name: "Rusty Shortsword", slot: "weapon", rarity: "common", bonus: "+1 ATK", worn: false, sell: "12 cp" },
+              { key: 4, name: "Amulet of Fortune", slot: "trinket", rarity: "rare", bonus: "+1 all", worn: false, sell: "1 gp 5 sp" },
+            ],
+            shop: { open: true, purse: "2 gp 7 sp", restockInMs: 1100000, full: false, items: [
+              { id: "oak_cudgel", name: "Oak Cudgel", slot: "weapon", rarity: "common", bonus: "+1 ATK", price: "2 sp 5 cp", afford: true },
+              { id: "chain_shirt", name: "Chain Shirt", slot: "armor", rarity: "uncommon", bonus: "+2 CON", price: "1 gp", afford: true },
+              { id: "owl_charm", name: "Owl Charm", slot: "trinket", rarity: "uncommon", bonus: "+2 WIS", price: "1 gp", afford: true },
+              { id: "x", name: "Moonsilver Blade", slot: "weapon", rarity: "rare", bonus: "+2 ATK +1 DEX", price: "3 gp", afford: false },
+            ] },
+          },
           adventure: { chapters: 5, chapterMs: 180000, restMs: 0, last: null, running: {
             quest: "The Drowned Bell", chapter: 3, hearts: 2, maxHearts: 3, passed: 1, xp: 85, gold: "3 sp", nextInMs: 130000, hunt: true, leader: null, party: [],
             scene: "The Sealed Door", setup: "An iron door blocks the way, covered in rust and runes.", pick: 1,

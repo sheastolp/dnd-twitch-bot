@@ -4,7 +4,7 @@
 // measured from finished_at. Usernames are stored lowercase.
 
 import { sqlite } from "./sqlite.ts";
-import { type Carried, itemById } from "./adventure_items.ts";
+import { type Carried, itemById, type Picks, type Slot } from "./adventure_items.ts";
 
 export interface AdventureSession {
   broadcaster_id: string;
@@ -81,6 +81,13 @@ export async function ensureAdventureTables() {
     )`,
   );
   await sqlite.execute("CREATE INDEX IF NOT EXISTS adventure_items_owner ON adventure_items (broadcaster_id, username)");
+  // What a hero was told to wear, per slot (Picks in adventure_items.ts); no row = the best item.
+  await sqlite.execute(
+    `CREATE TABLE IF NOT EXISTS adventure_picks (
+      broadcaster_id TEXT NOT NULL, username TEXT NOT NULL, slot TEXT NOT NULL, item_key INTEGER NOT NULL,
+      PRIMARY KEY (broadcaster_id, username, slot)
+    )`,
+  );
   // Each hero's lifetime adventure record (for !char and the character page).
   await sqlite.execute(
     `CREATE TABLE IF NOT EXISTS adventure_records (
@@ -380,6 +387,22 @@ export async function setEquipped(broadcasterId: string, username: string, keys:
   );
 }
 
+/** The player's own choice of what to wear. */
+export async function getPicks(broadcasterId: string, username: string): Promise<Picks> {
+  const res = await sqlite.execute("SELECT slot, item_key FROM adventure_picks WHERE broadcaster_id = ? AND username = ?", [broadcasterId, username.toLowerCase()]);
+  return Object.fromEntries((res.rows as any[]).map((r) => [String(r.slot), Number(r.item_key)]));
+}
+
+/** Wear this item in its slot from now on (0 = keep the slot empty). */
+export async function setPick(broadcasterId: string, username: string, slot: Slot, key: number) {
+  await sqlite.execute("INSERT OR REPLACE INTO adventure_picks (broadcaster_id, username, slot, item_key) VALUES (?,?,?,?)", [broadcasterId, username.toLowerCase(), slot, key]);
+}
+
+/** Back to wearing the best item in every slot. */
+export async function clearPicks(broadcasterId: string, username: string) {
+  await sqlite.execute("DELETE FROM adventure_picks WHERE broadcaster_id = ? AND username = ?", [broadcasterId, username.toLowerCase()]);
+}
+
 /** `!dndbot leave`: adventures stop with the bot; gear is kept unless it's a purge. */
 export async function purgeAdventureData(broadcasterId: string, purge = false) {
   await sqlite.execute("DELETE FROM adventure_sessions WHERE broadcaster_id = ?", [broadcasterId]);
@@ -387,6 +410,7 @@ export async function purgeAdventureData(broadcasterId: string, purge = false) {
   await sqlite.execute("DELETE FROM adventure_invites WHERE broadcaster_id = ?", [broadcasterId]);
   if (purge) {
     await sqlite.execute("DELETE FROM adventure_items WHERE broadcaster_id = ?", [broadcasterId]);
+    await sqlite.execute("DELETE FROM adventure_picks WHERE broadcaster_id = ?", [broadcasterId]);
     await sqlite.execute("DELETE FROM adventure_records WHERE broadcaster_id = ?", [broadcasterId]);
   }
 }

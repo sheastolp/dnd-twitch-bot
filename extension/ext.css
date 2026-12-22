@@ -151,3 +151,19 @@ code { font: 12px/1 Consolas, monospace; background: var(--parch-3); padding: 1p
   background: var(--parch-2); border-bottom: 1px solid var(--rule);
 }
 .note.bad { background: var(--bad-bg); color: var(--bad); }
+
+/* ── Inventory and shop ── */
+.item + .item { border-top: 1px dotted #b99b6380; }
+.item.on { background: var(--parch-2); padding-bottom: 6px; }
+.itembtn, .ware { display: flex; align-items: center; gap: 6px; width: 100%; padding: 6px 4px; }
+.itembtn { border: 0; background: none; color: inherit; text-align: left; min-height: 34px; }
+.itembtn:hover { background: var(--parch-2); }
+.itembtn:focus-visible { outline: 2px solid var(--seal); outline-offset: -2px; }
+.item .slot { flex: none; width: 20px; text-align: center; }
+.item .who { flex: 1; min-width: 0; }
+.item .worn { flex: none; font-size: 11px; font-weight: 700; color: var(--ok); }
+.item .acts { margin-top: 2px; padding: 0 4px; }
+.btn.buy { flex: none; min-width: 78px; margin: 0; padding: 5px 8px; font-size: 12px; }
+.r-uncommon { color: var(--ok); }
+.r-rare { color: #234a68; }
+.r-legendary { color: var(--seal); }

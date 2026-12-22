@@ -322,3 +322,31 @@ Deno.test("selling or dropping by name prefers the copy you aren't wearing", () 
   assertEquals(A.pickCarried(order, "warhammer")!.key, 2);
   assertEquals(A.pickCarried(order, "1")!.key, 1);
 });
+
+Deno.test("gear: what the player chose stays on, or off, until they say otherwise", async () => {
+  const CH = "pick1";
+  for (const id of ["rusty_sword", "dwarf_hammer", "padded_jerkin"]) await db.addToPack(CH, "ned", id);
+  await A.autoEquip(CH, "ned");
+  const worn = async () => A.equippedOf(await db.getPack(CH, "ned")).map((i) => i.id).sort();
+  assertEquals(await worn(), ["dwarf_hammer", "padded_jerkin"]);
+  await A.handleAdventureCommand("!adventure wear rusty", "ned", "Ned", CH);
+  assertEquals(await worn(), ["padded_jerkin", "rusty_sword"]);
+  await A.handleAdventureCommand("!adventure remove padded", "ned", "Ned", CH);
+  assertEquals(await worn(), ["rusty_sword"]);
+  await A.takeItem(CH, "ned", I.itemById("flametongue")!);
+  await A.handleAdventureCommand("!adventure inv", "ned", "Ned", CH);
+  assertEquals(await worn(), ["rusty_sword"]);
+  assertEquals((await db.getPack(CH, "ned")).length, 4, "taking off keeps the item");
+  // Selling the chosen item goes back to the best one in that slot.
+  await A.handleAdventureCommand("!adventure drop rusty", "ned", "Ned", CH);
+  assertEquals(await worn(), ["flametongue"]);
+  await A.handleAdventureCommand("!adventure wear best", "ned", "Ned", CH);
+  assertEquals(await worn(), ["flametongue", "padded_jerkin"]);
+});
+
+Deno.test("gear: a full pack never leaves behind what the player chose to wear", () => {
+  const c = (key: number, id: string) => ({ key, item: I.itemById(id)!, equipped: false });
+  const full = [c(1, "rusty_sword"), ...[2, 3, 4, 5, 6, 7, 8].map((k) => c(k, "dwarf_hammer"))];
+  assertEquals(I.packOverflow(full, c(99, "flametongue"))!.key, 1);
+  assertEquals(I.packOverflow(full, c(99, "flametongue"), { weapon: 1 })!.key, 8);
+});

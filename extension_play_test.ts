@@ -73,7 +73,7 @@ Deno.test("only the listed actions become commands", () => {
   assertEquals(panelCommand({ action: "autohunt-start", minutes: 30 }), { command: "!autohunt 30m" });
   assertEquals(panelCommand({ action: "duel-challenge", target: "@Bran" }), { command: "!dndduel @Bran" });
   assertEquals(panelCommand({ action: "duel-challenge", target: "Bran", classic: true }), { command: "!dndduel classic @Bran" });
-  for (const bad of [null, {}, { action: "!dndbot leave" }, { action: "toString" }, { action: "autohunt-start", minutes: 7 }, { action: "duel-challenge", target: "x !gold set" }, { action: "duel-challenge" }]) {
+  for (const bad of [null, {}, { action: "!dndbot leave" }, { action: "toString" }, { action: "autohunt-start", minutes: 7 }, { action: "duel-challenge", target: "x !gold set" }, { action: "duel-challenge" }, { action: "gear-wear" }, { action: "gear-sell", item: "1 x" }, { action: "gear-drop", item: -1 }, { action: "shop-buy", item: "excalibur" }]) {
     assert("error" in panelCommand(bad), JSON.stringify(bad));
   }
 });
@@ -148,4 +148,34 @@ Deno.test({ ...opts, name: "a switched-off feature stays off", fn: async () => {
   assertMatch(r.replies[0], /switched off/);
   assertEquals(r.viewer.play.autohunt, null);
   assertEquals((await call("/ext/state", await jwt("805", "11"))).play.autohunt, false);
+} });
+
+Deno.test({ ...opts, name: "shop and inventory: buy, wear, take off, sell, drop", fn: async () => {
+  await channel("806");
+  const { setPointsEnabled, adjustBalance } = await import("./points_db.ts");
+  const { addToPack } = await import("./adventure_db.ts");
+  await setPointsEnabled("806", true);
+  await adjustBalance("806", "mira", "Mira", 100000);
+  const shop = (await call("/ext/state", await jwt("806", "11"))).viewer.play.gear.shop;
+  assertEquals([shop.open, shop.items.length], [true, 5]);
+  const bought = await press("806", { action: "shop-buy", item: shop.items[0].id });
+  assert(bought.ok, JSON.stringify(bought));
+  const [it] = bought.viewer.play.gear.items;
+  assertEquals([it.name, it.worn], [shop.items[0].name, true]);
+
+  const off = await press("806", { action: "gear-remove", item: it.key });
+  assertEquals([off.viewer.play.gear.items[0].worn, off.viewer.play.gear.chosen], [false, true]);
+  const on = await press("806", { action: "gear-wear", item: it.key });
+  assertEquals(on.viewer.play.gear.items[0].worn, true);
+  const theirs = await addToPack("806", "bran", "oak_cudgel");
+  const nope = await press("806", { action: "gear-drop", item: theirs });
+  assertMatch(nope.replies[0], /aren't carrying that any more/);
+  const sold = await press("806", { action: "gear-sell", item: it.key });
+  assertEquals(sold.viewer.play.gear.items, []);
+  await addToPack("806", "mira", "oak_cudgel");
+  const mine = (await press("806", { action: "gear-best" })).viewer.play.gear.items[0];
+  const dropped = await press("806", { action: "gear-drop", item: mine.key });
+  assertEquals(dropped.viewer.play.gear.items, []);
+  const gone = await press("806", { action: "shop-buy", item: "dawnbreaker" }); // legendary: never for sale
+  assertMatch(gone.replies[0], /restocked/);
 } });
