@@ -274,8 +274,8 @@ The overlay is a small pill on the right of the player (raid boss or current fig
 
 **One-time setup (Twitch Developer Console → Extensions → Create Extension):**
 
-1. **Type:** tick **Panel** and **Video - Fullscreen** (the overlay).
-2. **Asset Hosting:** Panel viewer path `panel.html`, panel height `500`; Video - Fullscreen viewer path `video_overlay.html`; Config path `config.html` (and Live Config path `config.html` if asked). Mobile path is optional (`panel.html` works there).
+1. **Type:** tick **Panel**, **Video - Fullscreen** (the overlay) and **Mobile** (without it the Twitch phone app shows nothing).
+2. **Asset Hosting:** Panel viewer path `panel.html`, panel height `500`; Video - Fullscreen viewer path `video_overlay.html`; Config path `config.html` (and Live Config path `config.html` if asked). Mobile viewer path `panel.html`.
 3. **Capabilities:** *Request Identity Link* **on** (that's the "Share my Twitch name" button); *Allowlist for URL Fetching Domains*: `https://guildscribe.tavernworks.dev`; *Required Configurations*: leave empty; *Bits*/*Chat* off.
 4. **Settings → Extension Secrets:** copy the secret into `TWITCH_EXT_SECRET` in `/etc/tavernworks/guildscribe.env` and restart the service.
 5. **Zip the frontend** — the files must sit at the zip's root:
