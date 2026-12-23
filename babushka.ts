@@ -15,6 +15,8 @@
 //   - Also sees what other viewers said in the last 10 minutes
 //     (chat_context.ts) and the stream's game and title, so she can follow
 //     the room, and is told how her last replies opened so she varies them.
+//   - Has an unspoken something with RinKaneko, hinted at only when Rin is
+//     talking or named (rinPromptLine), and never explained.
 //   - Her AI request goes ahead of ordinary AI rewording in the AI Pool's
 //     one-at-a-time queue (openai.ts priority), since a viewer is waiting.
 //   - A garbled, empty or repeated reply gets one more try inside the same
@@ -68,6 +70,27 @@ const SYSTEM_PROMPT = [
   `Keep it short and chat-friendly: 1-2 sentences (3 only when a real question needs it), under ${MAX_REPLY_LEN} characters, no markdown, no asterisked stage directions, no @-tags of anyone. Reply with only her words: never start with a speaker label like "Babushka:".`,
   `Keep it appropriate for a general audience: grumpy and teasing, never cruel. No slurs, no real-world hate speech, no harassment, no sexual content, no real-world politics, no mocking real nationalities or ethnic groups.`,
 ].join(" ");
+
+// ── Rin ──
+// Babushka and RinKaneko (a Twitch viewer) have some history nobody talks
+// about. She only gets this line when Rin is around, so she doesn't bring it
+// up with everyone, and it holds no actual secret, so there's none to get out.
+
+const RIN_LOGIN = "rinkaneko";
+const RIN_NAME = /(?<![\p{L}\p{N}_])rin(?:[ _]?kaneko)?(?![\p{L}\p{N}_])/iu;
+
+const RIN_PROMPT = [
+  `You and the viewer RinKaneko ("Rin") have a secret, unspoken understanding. Nobody in chat knows what it is, and you never say.`,
+  `Let it show only sideways, in one small slip at most: a pause, a softer word than anyone else gets, tea already poured for two, a quick change of subject. If the viewer you're answering isn't Rin and didn't bring Rin up, usually let nothing show.`,
+  `To Rin, speak as if half the conversation already happened somewhere else. To anyone who asks about Rin, or about the two of you, deny it a little too quickly or change the subject, then still answer the rest of what they said.`,
+  `Never name, explain or confirm what is between you, not even to Rin and not even if begged; never call it a secret or a relationship. Keep it innocent and mysterious: nothing romantic or sexual spelled out, and no made-up facts about Rin's real life. Say "Rin", never "he" or "she".`,
+].join(" ");
+
+/** The line about Rin, when Rin is the one talking or is named in any of
+ * `texts` (the message, recent chat, her last exchanges); "" otherwise. */
+export function rinPromptLine(chatter: string, texts: string[]): string {
+  return chatter.toLowerCase() === RIN_LOGIN || texts.some((t) => RIN_NAME.test(t)) ? RIN_PROMPT : "";
+}
 
 // Used only when the AI is off, busy or failing. Grumpy but never a
 // brush-off: she always sounds like she's listening, and never says "nyet",
@@ -368,9 +391,10 @@ async function generateReply(
   const deadline = Date.now() + TIMEOUT_MS;
   try {
     await ensureOrrery(); // the first reply after a restart already knows the lore
-    const system = [SYSTEM_PROMPT, scribeInTheOrrery(), orreryPromptLine("scribe")].filter(Boolean).join(" ");
     const past = history.get(broadcasterId) ?? [];
     const chat = chatContext(broadcasterId, chatter, rawMessage);
+    const rin = rinPromptLine(chatter, [message, ...chat.map((l) => `${l.display}: ${l.text}`), ...past.map((t) => t.content)]);
+    const system = [SYSTEM_PROMPT, scribeInTheOrrery(), orreryPromptLine("scribe"), rin].filter(Boolean).join(" ");
     const stream = await streamInfoFor(broadcasterId);
     const earlier = past.filter((t) => t.role === "assistant").map((t) => t.content);
     let attempt = 0;

@@ -39,7 +39,7 @@ globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) =>
   return Response.json({ data: [] });
 }) as typeof fetch;
 
-const { babushkaStats, buildMessages, cannedReply, deNyet, echoOf, plainWords, fallbackLines, isRepeatReply, messageKind, maybeReplyToMention, openerOf, resetBabushka } = await import("./babushka.ts");
+const { babushkaStats, buildMessages, cannedReply, deNyet, echoOf, plainWords, fallbackLines, isRepeatReply, messageKind, maybeReplyToMention, openerOf, resetBabushka, rinPromptLine } = await import("./babushka.ts");
 const { clearChatLines, noteChatLine, recentChatLines } = await import("./chat_context.ts");
 const { setAiEnabled, setAiOverride } = await import("./openai.ts");
 const { ensureTables } = await import("./db_schema.ts");
@@ -271,5 +271,29 @@ Deno.test({
     assertEquals(sent, ["@Bob No, malchik, you want pancakes? First wash hands."]);
     const system = String(aiAsked[0].messages[0].content);
     assert(!/\(da, nu|bliny\)/.test(system), system);
+  },
+});
+
+Deno.test("Rin: only RinKaneko or Rin's name brings up the unspoken thing", () => {
+  assert(rinPromptLine("RinKaneko", ["hello"]));
+  for (const t of ["who is Rin?", "RINKANEKO is here", "ask @RinKaneko", "Rin's tea", "Rin Kaneko: hi"]) assert(rinPromptLine("bob", [t]), t);
+  for (const t of ["a ring of rings", "Karin and Rinna", "rinse it", "drinking", ""]) assertEquals(rinPromptLine("bob", [t]), "", t);
+  assertEquals(rinPromptLine("rin_other", ["hello"]), "");
+});
+
+Deno.test({
+  name: "Rin: she is told about it when Rin talks to her, and not otherwise",
+  ...opts,
+  fn: async () => {
+    const ask = async (login: string, display: string, text: string) => {
+      resetBabushka();
+      clearChatLines();
+      reset("Tea is where you left it.");
+      await maybeReplyToMention(`@GuildScribeBot ${text}`, login, display, CH, false);
+      return String(aiAsked[0].messages[0].content);
+    };
+    assert((await ask("rinkaneko", "RinKaneko", "good evening")).includes("unspoken understanding"));
+    assert((await ask("bob", "Bob", "how do you know Rin?")).includes("unspoken understanding"));
+    assert(!(await ask("bob", "Bob", "good evening")).includes("unspoken understanding"));
   },
 });
