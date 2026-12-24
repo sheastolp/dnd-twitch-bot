@@ -8,8 +8,8 @@ import { type AdaptationRecord, describeTier, expectedHeroWinRate, type Huntable
 import { escapeHtml } from "./utils.ts";
 import { orreryWorldName } from "./orrery.ts";
 import { azerothInfo, azerothWhere } from "./wow_monsters.ts";
-// The name of the Orrery world its own creatures come from.
-const worldOf = () => orreryWorldName() || "Orrery";
+// What the hall's own world is called on the page.
+const worldOf = () => orreryWorldName();
 import { LEDGER_CSS, scrollDoc } from "./scroll_theme.ts";
 
 export function renderBestiaryPage(
@@ -48,7 +48,7 @@ export function renderBestiaryPage(
     const origin = m.learned
       ? `<span class="badge learned" title="Learned ${escapeHtml(new Date(m.learned.at).toISOString().slice(0, 10))}">learned${m.learned.by ? ` · ${escapeHtml(m.learned.by)}` : ""}</span>`
       : m.orrery
-      ? `<span class="badge" title="One of ${escapeHtml(world)}'s own creatures, from the Grand Orrery's bestiary">${escapeHtml(world)}</span>`
+      ? `<span class="badge" title="One of ${escapeHtml(world)}'s own creatures">${escapeHtml(world)}</span>`
       : m.azeroth
       ? `<span class="badge" title="World of Warcraft (Classic + Forever), from the Azeroth bestiary">Azeroth</span>`
       : `<span class="badge">core</span>`;

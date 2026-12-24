@@ -580,7 +580,7 @@ export async function handleBestiaryCommand(
     return true;
   }
   const a = await getAdaptation(broadcasterId, base.name);
-  const origin = base.learned ? `learned${base.learned.by ? ` from ${base.learned.by}` : ""}` : base.orrery ? `of ${orreryWorldName() || "the Orrery"}` : base.azeroth ? "of Azeroth" : "core";
+  const origin = base.learned ? `learned${base.learned.by ? ` from ${base.learned.by}` : ""}` : base.orrery ? `of ${orreryWorldName()}` : base.azeroth ? "of Azeroth" : "core";
   const wowInfo = base.azeroth ? azerothInfo(base.name) : null;
   const verrowen = orreryCreature(base.name);
   const lore = verrowen ? ` ${verrowen.icon ? verrowen.icon + " " : ""}${verrowen.does}${verrowen.does && !/[.!?]$/.test(verrowen.does) ? "." : ""} Found in ${verrowen.place.replace(/^The /, "the ")}.` : "";

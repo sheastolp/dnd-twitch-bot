@@ -12,6 +12,8 @@
 //     returns "" for one, so every caller falls back to its own canned line
 //     exactly as it does when the AI is down, and junk never reaches chat.
 
+import { withoutLoreNames } from "./unspoken.ts";
+
 /** Splits text into sentences (keeps the end mark with each). */
 function sentences(text: string): string[] {
   return text.match(/[^.!?…]+(?:[.!?…]+["')\]]*|$)/g)?.map((s) => s.trim()).filter(Boolean) ?? [];
@@ -92,5 +94,5 @@ export function cleanChatReply(raw: string, names: string[], max: number): strin
     .trim();
   if (/^["“'].*["”']$/.test(t) && !/["“”]/.test(t.slice(1, -1))) t = t.slice(1, -1).trim();
   if (junkReason(t)) return "";
-  return fitReply(t, max);
+  return fitReply(withoutLoreNames(t), max); // names chat never hears (unspoken.ts)
 }

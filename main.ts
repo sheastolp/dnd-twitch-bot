@@ -103,7 +103,6 @@ import { ensureClipReviewTables, purgeClipReviewData } from "./clips_review.ts";
 import { ensureModLogTables, purgeModLogData } from "./mod_log.ts";
 import { ensureMotdTables, purgeMotdData } from "./motd.ts";
 import { onStreamOffline, onStreamOnline } from "./stream_status.ts";
-import { ensureOffstreamTables, maybeOffstreamInvite } from "./offstream.ts";
 import { handleFunCommand, maybeBotBanter } from "./funstuff.ts";
 
 // Public URL for the bot (used for guide links in chat).
@@ -185,7 +184,6 @@ const SCHEMA_FUNCTIONS: Array<() => Promise<unknown>> = [
   ensureSwearJarTables,
   ensureWhisperTables,
   ensureWhisperInboxTables,
-  ensureOffstreamTables,
   ensureReplyPageTables,
   ensureAutohuntTables,
   ensureAdventureTables,
@@ -616,8 +614,6 @@ async function handleNotification(body: any): Promise<Response | void> {
     }
     if (!live) {
       if (viaWhisper) await whisperOffline(chatterId, broadcasterId);
-      // Once ever per viewer: keep playing off stream in Wake in Verrowen (offstream.ts).
-      if (!viaPanel && chatMessage.trim().startsWith("!")) await maybeOffstreamInvite(chatterId, chatter, broadcasterId);
       return new Response("OK");
     }
   }

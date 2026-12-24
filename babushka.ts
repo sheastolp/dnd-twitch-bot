@@ -210,7 +210,7 @@ export function cannedReply(broadcasterId: string, message: string, rnd: () => n
 function scribeInTheOrrery(): string {
   const me = orreryBotPerson();
   if (!me) return "";
-  return `In the world of the Grand Orrery you are ${me.name}${me.role ? `, ${me.role}` : ""}${me.line ? `: ${me.line}` : "."}`;
+  return `In this world you are ${me.name}${me.role ? `, ${me.role}` : ""}${me.line ? `: ${me.line}` : "."}`;
 }
 
 type Turn = { role: "user" | "assistant"; content: string };

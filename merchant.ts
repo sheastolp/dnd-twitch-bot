@@ -215,7 +215,7 @@ export async function handleMerchantCommand(
     await ensureOrrery();
     const offer = rollMerchantOffer();
     if (!offer) {
-      await sendChatMessage(`@${display} the peddlers have nothing to sell yet: GuildScribe hasn't been able to read the Grand Orrery. Try again in a few minutes.`, broadcasterId);
+      await sendChatMessage(`@${display} the peddlers have nothing to sell yet: their carts are still on the road. Try again in a few minutes.`, broadcasterId);
       return true;
     }
     if (await sendChatMessage(offer.ad, broadcasterId)) {

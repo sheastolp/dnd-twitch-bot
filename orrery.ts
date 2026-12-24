@@ -60,11 +60,16 @@
 // companies and learned beasts, which the Orrery page shows, plus
 // orreryStatus() below, so the Orrery can see what GuildScribe last read.
 //
+// Viewers don't know the Orrery or its world by name, so chat, pages and
+// prompts never say either: the names are swapped for "the realm" as the
+// records are read (unspoken.ts). Only the lore and the voices come through.
+//
 // Everything here is best-effort: if GitHub can't be reached, the last good
 // copy is kept, and before the first good read every getter returns nothing,
 // so a fight or a reply never waits on or fails because of the Orrery.
 
 import type { SoloMonster } from "./data.ts";
+import { REALM, withoutLoreNames } from "./unspoken.ts";
 // The Orrery's client, pinned to a commit of grand-orrery: bump it to take a
 // newer client. (The Discord bot's sync copies only ./ imports, so this URL
 // reaches it unchanged.)
@@ -82,8 +87,6 @@ const FETCH_TIMEOUT_MS = 8_000;
 // Where the Orrery's last good copy is kept between restarts.
 const CACHE_FILE = Deno.env.get("ORRERY_CACHE") ||
   (Deno.env.get("DB_PATH") || "./data/guildscribe.sqlite").replace(/[^/\\]*$/, "") + `orrery-${BRANCH}.json`;
-// Which of the Orrery's worlds GuildScribe's hall is in (an id in the Orrery).
-const WORLD = Deno.env.get("ORRERY_WORLD") || "verrowen";
 // Who GuildScribe itself is in the Orrery (a person's id there).
 const BOT_PERSON = Deno.env.get("ORRERY_BOT_PERSON") || "the-scribe";
 
@@ -401,13 +404,25 @@ let db: Orrery | null = null;
 const timedFetch = (url: string, init: RequestInit = {}) =>
   fetch(url, { ...init, headers: { "User-Agent": "GuildScribe", ...(init.headers as Record<string, string> | undefined) }, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
 
+// Fields that hold ids and labels the code matches on, not words for chat.
+const ID_FIELDS = new Set(["id", "type", "status", "kind", "world", "place", "uses"]);
+/** A record's value with the lore names taken out of all its text. */
+function unnamed<T>(v: T): T {
+  if (typeof v === "string") return withoutLoreNames(v) as T;
+  if (Array.isArray(v)) return v.map(unnamed) as T;
+  if (v && typeof v === "object") {
+    return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, ID_FIELDS.has(k) ? x : unnamed(x)])) as T;
+  }
+  return v;
+}
+
 /** Everything the bot uses, from the database's records. */
-function useEntities(entities: OrreryEntity[]) {
+function useEntities(records: OrreryEntity[]) {
+  const entities = records.map(unnamed);
   roster = rosterFromEntities(entities);
   bestiary = bestiaryFromEntities(entities);
   lore = loreFromEntities(entities);
   wares = waresFromEntities(entities);
-  worldName = entities.find((e) => e.type === "world" && e.id === WORLD)?.name || "";
   const me = entities.find((e) => e.type === "person" && e.id === BOT_PERSON);
   botPerson = me ? { name: me.name, role: me.role || "", line: me.line || "" } : null;
   placeNames = entities.filter((e) => e.type === "place" && isCanon(e) && e.name).map((e) => e.name);
@@ -546,7 +561,7 @@ export function orreryPersonLine(name: string): string {
   const p = orreryPerson(name);
   if (!p || !p.line) return "";
   const who = [p.race, p.role].filter(Boolean).join(", ");
-  return `In the Grand Orrery, ${p.name}${who ? ` (${who})` : ""}: ${p.line} Play to this.`;
+  return `About ${p.name}${who ? ` (${who})` : ""}: ${p.line} Play to this.`;
 }
 
 /** The peddlers' stall stock: the Orrery's decided items with a **Sold:**
@@ -642,7 +657,6 @@ export type LoreFor = "scribe" | "peddler" | "npc";
 // Which lore sentences matter to whom: plain words, plus the names the Orrery
 // itself gives (its places and its peddlers), never names written here.
 const GUILD_WORDS = /GuildScribe|Scribe|guildscribe|adventurer|bount|arena|parchment|compan|Archives|draft|census/;
-let worldName = "";
 let botPerson: { name: string; role: string; line: string } | null = null;
 /** Who GuildScribe is in the Orrery (its name, role and line), or null. */
 export function orreryBotPerson() {
@@ -663,10 +677,9 @@ function worldWords(): RegExp {
   const n = namesRe(placeNames);
   return new RegExp(`kingdom|GuildScribe is|blight|goblin|wood|divination${n ? "|" + n : ""}`, "i");
 }
-/** The name of the Orrery world GuildScribe's hall is in, or "". */
+/** What viewers are told the bot's world is called: never its real name. */
 export function orreryWorldName(): string {
-  refreshSoon();
-  return worldName;
+  return REALM;
 }
 
 /** A block of decided Orrery lore for an AI prompt, sized for small models,
@@ -694,5 +707,5 @@ export function orreryLoreFor(who: LoreFor, max = 1600): string {
 export function orreryPromptLine(who: LoreFor, max = 1600): string {
   const text = orreryLoreFor(who, max);
   if (!text) return "";
-  return `The world you live in is ${worldName || "a world"} of the Grand Orrery. Draw on this lore when it fits, never contradict it, and don't recite it: ${text}`;
+  return `This is the world you live in; if you name it, just say "${REALM}". Draw on this lore when it fits, never contradict it, and don't recite it: ${text}`;
 }
