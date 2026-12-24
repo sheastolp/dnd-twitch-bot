@@ -376,8 +376,8 @@ export function dataPanelsFor(panel: string): DataPanel[] {
   if ((DATA_PANELS as readonly string[]).includes(panel)) return [panel as DataPanel];
   if (panel === "status") return ["raid", "battle", "giveaway", "merchant", "jar"];
   // all, rotate — the saving throws tally is only drawn by the theme, and the
-  // shot counter only by its own panel.
-  return DATA_PANELS.filter((p) => p !== "saves" && p !== "shots");
+  // shot counter and the giveaway card only by their own panels.
+  return DATA_PANELS.filter((p) => p !== "saves" && p !== "shots" && p !== "giveaway");
 }
 
 // Several OBS sources (one per panel, plus the theme's embedded status strip

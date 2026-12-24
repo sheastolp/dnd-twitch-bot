@@ -67,7 +67,7 @@ export const HOWTO_SETUP: HowtoTopic[] = [
       `Position it, and you're done. Overlays refresh themselves every few seconds and hide while they have nothing to show.`,
     ],
     tips: [
-      `<strong>Which overlay?</strong> <code>status</code> is a slim strip for a screen edge; <code>raid</code>, <code>battle</code>, <code>giveaway</code>, <code>merchant</code> and <code>jar</code> show live state; <code>gold</code>, <code>dice</code> and <code>guild</code> are leaderboards and summaries; <code>all</code> stacks everything and <code>rotate</code> cycles through one at a time.`,
+      `<strong>Which overlay?</strong> <code>status</code> is a slim strip for a screen edge; <code>raid</code>, <code>battle</code>, <code>giveaway</code>, <code>merchant</code> and <code>jar</code> show live state; <code>gold</code>, <code>dice</code> and <code>guild</code> are leaderboards and summaries; <code>all</code> stacks everything and <code>rotate</code> cycles through one at a time (the giveaway only shows in its own <code>giveaway</code> overlay and as a line in <code>status</code>).`,
       `URL extras: <code>&amp;scale=1.5</code>, <code>&amp;align=right</code> or <code>center</code>, <code>&amp;refresh=10</code>, <code>&amp;limit=3</code>, <code>&amp;window=week</code> (dice), <code>&amp;cycle=20</code> (rotate), and <code>&amp;always=1</code> to show a placeholder while positioning.`,
       `Overlays for features switched off on your dashboard stay hidden.`,
       `<strong>Words on Stream replacement:</strong> <strong>The Endless Delve</strong> is an idle dungeon crawl your chat powers just by chatting (<code>fireball</code> and <code>bless</code> in chat are spells; <code>!delve</code> explains it). Add the <code>idle</code> overlay on its own to any scene (1280 × 720), or use the theme's Be right back and Just chatting scenes, which have it built in (<code>&amp;idle=0</code> frees that window for Words on Stream). Any number of copies can be open at once — they all show the same game. Tune it or switch it off under <em>Quick setup</em> on your dashboard.`,
@@ -156,7 +156,7 @@ export const HOWTO_SETUP: HowtoTopic[] = [
       `Winner didn't answer? <code>!giveaway reroll</code> draws again without them. Call it off with <code>!giveaway cancel</code>, which refunds every ticket.`,
     ],
     tips: [
-      `Show it on stream with the <code>giveaway</code> overlay; it shows the winners for ten minutes after the draw. See <a href="/howto/overlays">Add OBS overlays</a>.`,
+      `Show it on stream with its own <code>giveaway</code> overlay, added as a separate Browser source (the <code>all</code> and <code>rotate</code> overlays leave it out); it shows the winners for ten minutes after the draw. See <a href="/howto/overlays">Add OBS overlays</a>.`,
       `The swear jar has its own weekly giveaway: <code>!jar giveaway</code>.`,
     ],
     codex: "gold",
